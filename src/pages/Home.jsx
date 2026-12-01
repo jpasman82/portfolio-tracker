@@ -122,8 +122,8 @@ export default function Home() {
       const priceMeta = getPriceMeta();
       setTickerTape(
         [...heldTickers]
-          .map((ticker) => ({ ticker, changePercent: priceMeta[ticker]?.changePercent }))
-          .filter((item) => item.changePercent !== null && item.changePercent !== undefined)
+          .map((ticker) => ({ ticker, changePercent: priceMeta[ticker]?.changePercent, currency: priceMeta[ticker]?.variationCurrency }))
+          .filter((item) => Number.isFinite(item.changePercent))
           .sort((a, b) => a.changePercent - b.changePercent)
       );
 
@@ -434,10 +434,12 @@ export default function Home() {
         </Link>
       )}
 
-      {tickerTapeItems.length > 0 && (
-        <div className="h-ticker-tape relative z-10">
-          <div className="h-ticker-label">Mercado</div>
-          <div className="h-ticker-viewport">
+      <div className="h-ticker-tape relative z-10">
+        <div className="h-ticker-label">Mercado</div>
+        <div className="h-ticker-viewport">
+          {tickerTapeItems.length === 0 ? (
+            <span className="h-ticker-flat">Variaciones no disponibles</span>
+          ) : (
             <div className="h-ticker-track">
               {tickerTapeItems.map((item, index) => {
                 const positive = item.changePercent > 0;
@@ -446,15 +448,15 @@ export default function Home() {
                   <div key={`${item.ticker}-${index}`} className="h-ticker-item">
                     <span className="h-ticker-symbol">{item.ticker}</span>
                     <span className={positive ? 'h-ticker-up' : neutral ? 'h-ticker-flat' : 'h-ticker-down'}>
-                      {positive ? '+' : ''}{item.changePercent.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%
+                      {positive ? '+' : ''}{item.changePercent.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%{item.currency === 'ARS' ? ' ARS' : ''}
                     </span>
                   </div>
                 );
               })}
             </div>
-          </div>
+          )}
         </div>
-      )}
+      </div>
 
       {/* Brokers section */}
       <p className={`${KICKER} mb-3`}>

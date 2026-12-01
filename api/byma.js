@@ -89,6 +89,8 @@ export default async function handler(req, res) {
     if (!upstreamRes.ok) {
       console.error(`[byma] upstream ${upstreamRes.status} en ${upstreamPath}:`, body);
     }
+    const retryAfter = upstreamRes.headers.get('Retry-After');
+    if (upstreamRes.status === 429 && retryAfter) res.setHeader('Retry-After', retryAfter);
     res.status(upstreamRes.status)
        .setHeader('Content-Type', 'application/json')
        .setHeader('Cache-Control', 'no-store')

@@ -10,6 +10,8 @@ let _priceRows = [];
 let _mep     = null;
 let _cable   = null;
 let _usdBondSymbols = new Set();
+let pricesInFlight = null;
+const pause = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
 // ─── Endpoints ────────────────────────────────────────────────────────────────
 const BASE = '/snapshot/v1';
@@ -77,21 +79,17 @@ function toMetaMap(items = [], marketOpen) {
 function toDollarMetaMap(meta = {}, currentFx, previousFx) {
   const map = {};
   for (const [symbol, item] of Object.entries(meta)) {
-    if (!currentFx || !previousFx || !item.previousClose) {
-      map[symbol] = { ...item, change: null, changePercent: null, variationCurrency: 'USD' };
-      continue;
-    }
-
-    const priceUsd = item.price / currentFx;
-    const previousCloseUsd = item.previousClose / previousFx;
+    const priceUsd = currentFx ? item.price / currentFx : null;
+    const previousCloseUsd = previousFx && item.previousClose ? item.previousClose / previousFx : null;
+    const hasUsdComparison = priceUsd !== null && previousCloseUsd !== null;
 
     map[symbol] = {
       ...item,
-      price: priceUsd,
-      previousClose: previousCloseUsd,
-      change: priceUsd - previousCloseUsd,
-      changePercent: previousCloseUsd > 0 ? ((priceUsd - previousCloseUsd) / previousCloseUsd) * 100 : null,
-      variationCurrency: 'USD',
+      priceUsd,
+      previousCloseUsd,
+      changeUsd: hasUsdComparison ? priceUsd - previousCloseUsd : null,
+      changePercent: hasUsdComparison ? ((priceUsd - previousCloseUsd) / previousCloseUsd) * 100 : item.changePercent,
+      variationCurrency: hasUsdComparison ? 'USD' : 'ARS',
     };
   }
   return map;
@@ -103,17 +101,29 @@ function toPriceRows(meta = {}, type, market = 'USD') {
       ticker,
       type,
       market,
-      priceUsd: item.price,
-      previousCloseUsd: item.previousClose,
-      changeUsd: item.change,
+      priceUsd: item.priceUsd === undefined ? item.price : item.priceUsd,
+      previousCloseUsd: item.previousCloseUsd === undefined ? item.previousClose : item.previousCloseUsd,
+      changeUsd: item.changeUsd === undefined ? item.change : item.changeUsd,
+      priceArs: item.priceUsd === undefined ? null : item.price,
       changePercent: item.changePercent,
+      variationCurrency: item.variationCurrency ?? 'USD',
     }))
-    .filter((row) => row.ticker && row.priceUsd > 0);
+    .filter((row) => row.ticker && (row.priceUsd > 0 || row.priceArs > 0));
 }
 
 async function fetchMap(endpoint, marketOpen) {
   try {
-    const data = await bymaGet(endpoint);
+    const request = () => bymaGet(endpoint, { signal: AbortSignal.timeout(6500) });
+    const data = await request().catch(async (error) => {
+      if (error.status !== 429) throw error;
+      const header = error.retryAfter;
+      const milliseconds = header == null ? 5000
+        : /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now();
+      const wait = Number.isFinite(milliseconds) ? Math.max(1000, milliseconds) : 5000;
+      if (wait > 8000) throw error;
+      await pause(wait);
+      return request();
+    });
     const items = data?.result ?? [];
     return { prices: toMap(items, marketOpen), meta: toMetaMap(items, marketOpen) };
   } catch (err) {
@@ -131,34 +141,23 @@ function mergeQuoteData(primary, fallback) {
 
 // ─── API pública ──────────────────────────────────────────────────────────────
 
-export async function fetchAllPrices() {
-  const marketOpen = esMercadoAbierto();
-  const [acciones, cedears, bonosARS, bonosUSD, bonosEXT, bonosARS0001, bonosUSD0001, bonosEXT0001] = await Promise.allSettled([
-    fetchMap(EP.acciones, marketOpen),
-    fetchMap(EP.cedears, marketOpen),
-    fetchMap(EP.bonosARS, marketOpen),
-    fetchMap(EP.bonosUSD, marketOpen),   // AL30D → precio en USD para MEP
-    fetchMap(EP.bonosEXT, marketOpen),   // AL30C → precio en USD exterior para Cable/CCL
-    fetchMap(EP.bonosARS0001, marketOpen),
-    fetchMap(EP.bonosUSD0001, marketOpen),
-    fetchMap(EP.bonosEXT0001, marketOpen),
-  ]);
+export function fetchAllPrices() {
+  pricesInFlight ??= loadPrices().finally(() => { pricesInFlight = null; });
+  return pricesInFlight;
+}
 
-  const accionesData = acciones.status === 'fulfilled' ? acciones.value : { prices: {}, meta: {} };
-  const cedearsData  = cedears.status  === 'fulfilled' ? cedears.value  : { prices: {}, meta: {} };
-  const emptyQuoteData = { prices: {}, meta: {} };
-  const bonosARSData = mergeQuoteData(
-    bonosARS.status === 'fulfilled' ? bonosARS.value : emptyQuoteData,
-    bonosARS0001.status === 'fulfilled' ? bonosARS0001.value : emptyQuoteData,
-  );
-  const bonosUSDData = mergeQuoteData(
-    bonosUSD.status === 'fulfilled' ? bonosUSD.value : emptyQuoteData,
-    bonosUSD0001.status === 'fulfilled' ? bonosUSD0001.value : emptyQuoteData,
-  );
-  const bonosEXTData = mergeQuoteData(
-    bonosEXT.status === 'fulfilled' ? bonosEXT.value : emptyQuoteData,
-    bonosEXT0001.status === 'fulfilled' ? bonosEXT0001.value : emptyQuoteData,
-  );
+async function loadPrices() {
+  const marketOpen = esMercadoAbierto();
+  const quotes = {};
+  // Fetch the main settlement for all groups before spending requests on fallbacks.
+  for (const [group, endpoint] of Object.entries(EP)) {
+    if (group !== 'acciones') await pause(1000);
+    quotes[group] = await fetchMap(endpoint, marketOpen);
+  }
+  const { acciones: accionesData, cedears: cedearsData } = quotes;
+  const bonosARSData = mergeQuoteData(quotes.bonosARS, quotes.bonosARS0001);
+  const bonosUSDData = mergeQuoteData(quotes.bonosUSD, quotes.bonosUSD0001);
+  const bonosEXTData = mergeQuoteData(quotes.bonosEXT, quotes.bonosEXT0001);
 
   const arsMap = bonosARSData.prices;
   const usdMap = bonosUSDData.prices;

@@ -164,13 +164,17 @@ export default function Precios() {
                 <div key={`${row.ticker}-${row.market}`} className="grid grid-cols-[minmax(82px,1fr)_86px_92px] sm:grid-cols-[minmax(140px,1fr)_120px_120px_100px] items-center hover:bg-teal-400/[0.03] transition-colors">
                   <div className="px-3 py-2 min-w-0">
                     <div className="font-mono text-[14px] sm:text-[15px] font-black text-[#F0FAFA] truncate">{row.ticker}</div>
-                    <div className="font-mono text-[9px] sm:text-[10px] tracking-[0.12em] uppercase text-[#5B8A8A] truncate">{row.type} · {row.market}</div>
+                    <div className="font-mono text-[9px] sm:text-[10px] tracking-[0.12em] uppercase text-[#5B8A8A] truncate">
+                      {row.type} · {row.priceUsd == null && row.priceArs != null ? 'ARS' : row.market}
+                    </div>
                   </div>
                   <div className="px-2 py-2 text-right font-mono text-[12px] sm:text-[13px] font-bold text-[#A8C8C8] whitespace-nowrap">
-                    {fmtUSD(row.priceUsd)}
+                    {row.priceUsd == null && row.priceArs != null
+                      ? `$${row.priceArs.toLocaleString('es-AR', { maximumFractionDigits: 2 })}`
+                      : fmtUSD(row.priceUsd)}
                   </div>
                   <div className={`px-3 py-2 text-right font-mono text-[13px] sm:text-[14px] font-black whitespace-nowrap ${color}`}>
-                    {fmtPct(row.changePercent)}
+                    {fmtPct(row.changePercent)}{row.changePercent != null && row.variationCurrency === 'ARS' ? ' ARS' : ''}
                   </div>
                   <div className={`hidden sm:block px-3 py-2 text-right font-mono text-[12px] font-bold whitespace-nowrap ${color}`}>
                     {fmtChange(row.changeUsd)}

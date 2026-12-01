@@ -45,6 +45,7 @@ export function buildPortfolioValuation(positions, {
       const valueUsd = quantity * unitPriceUsd;
       const valueArs = valueUsd * effectiveMep;
       const changePercent = priceMeta[ticker]?.changePercent ?? null;
+      const variationCurrency = priceMeta[ticker]?.variationCurrency ?? null;
 
       // Keep a held, identified species visible even when its saved quote is
       // temporarily zero (for example, a CEDEAR missing from the live feed).
@@ -61,6 +62,7 @@ export function buildPortfolioValuation(positions, {
         valueUsd,
         valueArs,
         changePercent,
+        variationCurrency,
       };
       brokerAssets.push(row);
       brokerAssetsUsd += valueUsd;
@@ -74,6 +76,7 @@ export function buildPortfolioValuation(positions, {
           valueUsd: 0,
           valueArs: 0,
           changePercent,
+          variationCurrency,
           brokerPositions: [],
         };
       }

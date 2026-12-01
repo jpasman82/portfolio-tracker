@@ -322,7 +322,7 @@ export default function Unified() {
                                     className="u-asset-change font-mono font-bold"
                                     style={{ color: asset.changePercent > 0 ? '#34D399' : asset.changePercent < 0 ? '#F87171' : '#5B8A8A' }}
                                   >
-                                    {fmtChangePct(asset.changePercent)}
+                                    {fmtChangePct(asset.changePercent)}{asset.variationCurrency === 'ARS' ? ' ARS' : ''}
                                   </span>
                                 )}
                               </div>
