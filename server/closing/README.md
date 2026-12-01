@@ -1,7 +1,7 @@
 # Morning previous-close valuation
 
-Production policy: `BYMA_SNAPSHOT_PREVIOUS_CLOSE`, version
-`morning-previous-close-v1`.
+Morning policy: `BYMA_SNAPSHOT_PREVIOUS_CLOSE`, version
+`morning-previous-close-v5`.
 
 ## Business boundary
 
@@ -12,29 +12,18 @@ morning job never writes `brokerPositions`.
 
 ## Production flow
 
-Vercel invokes `GET /api/portfolio-snapshot-morning` once on weekdays with
-`0 13 * * 1-5` (10:00–10:59 ART on the current fixed UTC-3 offset). The internal
-earliest cutoff is 10:00 ART, so the first possible Hobby invocation is valid.
-There is no request-controlled date, mode, force or policy.
+Vercel schedules `GET /api/portfolio-snapshot-morning` at 08:00, 09:00
+and 10:00 ART on weekdays. The earliest allowed invocation is 08:00 ART.
+The versioned calendar determines the preceding session.
 
-The route:
-
-1. derives `informationDate` in `America/Argentina/Buenos_Aires`;
-2. checks the versioned BYMA calendar;
-3. resolves `valuationDate = previousTradingSession(informationDate)`;
-4. reads only `brokerPositions`;
-5. fetches all five BYMA Snapshot groups;
-6. requires every group to expose the same `Date = informationDate`;
-7. requires strict instrument identity and positive finite `previous_close` for
-   every non-zero holding;
-8. calculates MEP as `AL30 previous_close / AL30D previous_close`;
-9. builds a complete brokers-only valuation in memory; and
-10. creates `portfolioDailySnapshots/{valuationDate}` atomically if absent.
-
-There are no intermediate Firestore writes. A retry with the same policy,
-broker input hash and selected BYMA prices is a no-op. An existing manual,
-different-policy or otherwise incompatible document is a closed conflict and is
-never overwritten.
+The first invocation creates `portfolioDailySnapshots/{valuationDate}` with
+frozen quantities and debt before calling BYMA. Responses from the five groups
+are checked independently. Missing prices or FX leave the affected values
+pending or estimated according to [the price policy](PREVIOUS_CLOSE_POLICY.md).
+The recorded state includes group errors, dated references and the missing
+requirements. Each subsequent invocation can improve the same partial document
+using its frozen inputs and a Firestore update-time precondition. Complete
+closes return immediately. The API rejects request-controlled dates.
 
 Authentication retains the prior production contract: exact bearer match when
 `CRON_SECRET` exists; otherwise the exact Vercel Cron user agent is accepted
@@ -57,7 +46,7 @@ or revising coverage requires a new reviewed version.
 ## Price and identity contract
 
 Only numeric, finite `previous_close > 0` is eligible. `trade`, `trades`,
-`closing_price` and cached local prices are ignored, including as fallback.
+`closing_price` and general cached local prices are ineligible. See the dated CO26 exception in the price policy.
 Exactly-zero holdings do not create a quote requirement; negative holdings do.
 
 Identity remains strict for symbol/security ID, BYMA category, requested group,
@@ -76,8 +65,7 @@ The public capture and publish API files and both night crons were removed.
 unexposed rollback/audit record. `model.js` and `repository.js` also retain the
 reviewed shared group/hash/number and Firestore REST primitives. The morning
 route never invokes the old `runClose` or `createRepository` reconciliation
-path. The generic Firestore REST store and existing broker valuation adapter
-are reused.
+path. The morning valuation uses the generic Firestore REST store.
 
 ## Verification
 

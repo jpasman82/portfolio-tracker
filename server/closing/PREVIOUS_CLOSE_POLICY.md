@@ -17,15 +17,20 @@ silently re-labelled as the effective close date. The effective
 calendar. `broadcast_time` is retained only as provider trace when available;
 it is not date evidence.
 
-## Fail-closed rules
+## Recording a trading session
 
-- all five requested groups must have one consistent `Date` equal to the
-  derived `informationDate`;
-- every required non-zero position must have one unambiguous, identity-valid,
-  finite positive `previous_close`;
-- AL30 ARS and AL30D USD must meet the same rules and produce a finite positive
-  MEP ratio;
-- `trade`, `trades`, `closing_price` and local prices never substitute a missing
-  `previous_close`; and
-- unknown calendar coverage or an existing incompatible daily snapshot blocks
-  publication.
+Each group must match the information date before its observations can be used.
+A missing group or quote affects only dependent positions. Competing identities
+remain unresolved. The daily document records coverage, missing requirements,
+source failures and dated estimates. A partial valuation preserves quantities
+and debt. An undetermined total is null in the affected currency.
+
+Official prior-session observations with matching identity, currency and unit
+can supply an estimate for an instrument. The existing dated CO26 exception
+also applies after its observation date. Both carry their source and date.
+MEP and CABLE require current, matching BYMA legs. Trades, closing_price and
+undated broker prices are ineligible as general references.
+
+The first writer freezes broker inputs before querying BYMA. Same-day retries
+retain accepted prices and use a version precondition to improve the same
+document. Complete and incompatible historical closes are protected.

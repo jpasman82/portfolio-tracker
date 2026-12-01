@@ -1,3 +1,5 @@
+import EvolutionChart from '../components/EvolutionChart';
+import { fmtUSD, fmtARS, fmtPct, percentChange } from '../utils/historyValues';
 import { useEffect, useMemo, useState } from 'react';
 import AppBottomNav from '../components/AppBottomNav';
 import LogoutButton from '../components/LogoutButton';
@@ -7,9 +9,6 @@ import { parseNum } from '../utils/numberFormat';
 
 const KICKER = "font-mono text-[12px] tracking-[0.22em] uppercase text-teal-400 flex items-center gap-1.5";
 
-const fmtUSD = (v) => 'US$ ' + (v || 0).toLocaleString('en-US', { maximumFractionDigits: 0 });
-const fmtARS = (v) => '$ ' + (v || 0).toLocaleString('es-AR', { maximumFractionDigits: 0 });
-const fmtPct = (v) => `${v > 0 ? '+' : ''}${(v || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;
 const RANGE_OPTIONS = [
   { id: '1D', label: '1D' },
   { id: '5D', label: '5D' },
@@ -66,51 +65,6 @@ const filterSnapshotsByRange = (rows, range) => {
   return previous ? [previous, ...filtered] : filtered;
 };
 
-function EvolutionChart({ rows, currency }) {
-  const values = rows.map((row) => currency === 'ARS' ? row.totals?.netArs || 0 : row.totals?.netUsd || 0);
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  const range = max - min || 1;
-  const width = 720;
-  const height = 240;
-  const pad = 22;
-  const points = values.map((value, index) => {
-    const x = rows.length === 1 ? width / 2 : pad + (index * (width - pad * 2)) / (rows.length - 1);
-    const y = height - pad - ((value - min) / range) * (height - pad * 2);
-    return { x, y, value, row: rows[index] };
-  });
-  const d = points.map((point, index) => `${index === 0 ? 'M' : 'L'} ${point.x} ${point.y}`).join(' ');
-
-  return (
-    <div className="bg-[#122329] border border-teal-400/15 rounded-2xl p-4 overflow-hidden">
-      <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-[220px] sm:h-[260px]" role="img" aria-label="Evolución de cartera">
-        <defs>
-          <linearGradient id="portfolioLine" x1="0" x2="1" y1="0" y2="0">
-            <stop offset="0%" stopColor="#38BDF8" />
-            <stop offset="55%" stopColor="#2DD4BF" />
-            <stop offset="100%" stopColor="#FBBF24" />
-          </linearGradient>
-        </defs>
-        {[0, 1, 2, 3].map((tick) => {
-          const y = pad + tick * ((height - pad * 2) / 3);
-          return <line key={tick} x1={pad} x2={width - pad} y1={y} y2={y} stroke="rgba(45,212,191,0.09)" strokeWidth="1" />;
-        })}
-        <path d={d} fill="none" stroke="url(#portfolioLine)" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
-        {points.map((point) => (
-          <g key={point.row.id || point.row.date}>
-            <circle cx={point.x} cy={point.y} r="5" fill="#080F12" stroke="#2DD4BF" strokeWidth="3" />
-            <title>{`${point.row.date}: ${currency === 'ARS' ? fmtARS(point.value) : fmtUSD(point.value)}`}</title>
-          </g>
-        ))}
-      </svg>
-      <div className="flex justify-between gap-3 font-mono text-[11px] tracking-[0.12em] uppercase text-[#5B8A8A]">
-        <span>{rows[0]?.date}</span>
-        <span>{rows[rows.length - 1]?.date}</span>
-      </div>
-    </div>
-  );
-}
-
 export default function PortfolioHistory() {
   const [snapshots, setSnapshots] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -141,16 +95,11 @@ export default function PortfolioHistory() {
     if (filteredSnapshots.length === 0) return null;
     const first = filteredSnapshots[0];
     const last = filteredSnapshots[filteredSnapshots.length - 1];
-    const firstUsd = first.totals?.netUsd || 0;
-    const lastUsd = last.totals?.netUsd || 0;
-    const firstArs = first.totals?.netArs || 0;
-    const lastArs = last.totals?.netArs || 0;
-
     return {
       first,
       last,
-      usdChange: firstUsd > 0 ? ((lastUsd / firstUsd) - 1) * 100 : 0,
-      arsChange: firstArs > 0 ? ((lastArs / firstArs) - 1) * 100 : 0,
+      usdChange: percentChange(first, last, 'netUsd'),
+      arsChange: percentChange(first, last, 'netArs'),
       count: filteredSnapshots.length,
     };
   }, [filteredSnapshots]);
@@ -256,7 +205,7 @@ export default function PortfolioHistory() {
           <>
             <div className="grid sm:grid-cols-3 gap-3 mb-4">
               <div className="bg-[#122329] border border-teal-400/15 rounded-xl p-4">
-                <div className="font-mono text-[11px] tracking-[0.18em] uppercase text-[#5B8A8A] mb-1">Valor actual</div>
+                <div className="font-mono text-[11px] tracking-[0.18em] uppercase text-[#5B8A8A] mb-1">{summary.last.isComplete === false ? 'Valor parcial' : 'Valor actual'}</div>
                 <div className="text-2xl font-black text-teal-400">{fmtUSD(summary.last.totals?.netUsd)}</div>
                 <div className="font-mono text-[12px] text-[#A8C8C8] mt-1">{fmtARS(summary.last.totals?.netArs)}</div>
               </div>
@@ -302,7 +251,12 @@ export default function PortfolioHistory() {
             <div className="bg-[#122329] border border-teal-400/15 rounded-2xl overflow-hidden mt-4">
               {filteredSnapshots.slice().reverse().map((row) => (
                 <div key={row.id || row.date} className="grid grid-cols-[1fr_auto] sm:grid-cols-[140px_1fr_1fr_100px] gap-3 items-center px-4 py-3 border-b border-teal-400/5 last:border-b-0">
-                  <div className="font-mono text-[13px] font-bold text-[#F0FAFA]">{row.date}</div>
+                  <div className="font-mono text-[13px] font-bold text-[#F0FAFA]">{row.date}
+                    {row.isComplete === false && <div className="text-xs text-amber-300">
+                      Cierre parcial{row.missing?.length ? ' · falta ' + [...new Set(row.missing.map((item) => item.ticker))].join(', ') : ''}
+                      {row.fallbackPrices?.length > 0 && <div>Precios de referencia: {row.fallbackPrices.map((q) => q.providerSymbol + ' (observado el ' + q.providerDate + ')').join(', ')}</div>}
+                    </div>}
+                  </div>
                   <div className="text-right sm:text-left font-bold text-teal-300">{fmtUSD(row.totals?.netUsd)}</div>
                   <div className="hidden sm:block font-mono text-[13px] text-[#A8C8C8]">{fmtARS(row.totals?.netArs)}</div>
                   <div className="hidden sm:block text-right font-mono text-[12px] text-[#5B8A8A]">{fmtARS(row.rates?.mep)}</div>

@@ -32,16 +32,18 @@ function PortfolioSparkline({ rows }) {
   const width = 420;
   const height = 96;
   const pad = 10;
-  const values = rows.map((row) => row.value);
+  const values = rows.map((row) => row.value).filter(Number.isFinite);
+  if (!values.length) return <p>Valuación pendiente.</p>;
   const min = Math.min(...values);
   const max = Math.max(...values);
   const range = max - min || 1;
   const points = rows.map((row, index) => {
+    if (!Number.isFinite(row.value)) return null;
     const x = rows.length === 1 ? width / 2 : pad + (index * (width - pad * 2)) / (rows.length - 1);
     const y = height - pad - ((row.value - min) / range) * (height - pad * 2);
     return { ...row, x, y };
   });
-  const line = points.map((point, index) => `${index === 0 ? 'M' : 'L'} ${point.x} ${point.y}`).join(' ');
+  const line = points.map((point, index) => point ? `${points[index - 1] ? 'L' : 'M'} ${point.x} ${point.y}` : '').join(' ');
 
   return (
     <svg viewBox={`0 0 ${width} ${height}`} className="h-sparkline" role="img" aria-label="Evolucion de la cartera">
@@ -50,7 +52,7 @@ function PortfolioSparkline({ rows }) {
         return <line key={tick} x1={pad} x2={width - pad} y1={y} y2={y} stroke="rgba(45,212,191,0.08)" strokeWidth="1" />;
       })}
       <path d={line} fill="none" stroke="#2DD4BF" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
-      {points.map((point) => (
+      {points.filter(Boolean).map((point) => (
         <circle key={point.date} cx={point.x} cy={point.y} r="4" fill="#080F12" stroke="#FBBF24" strokeWidth="2">
           <title>{`${point.date}: US$ ${point.value.toLocaleString('en-US', { maximumFractionDigits: 0 })}`}</title>
         </circle>
@@ -247,13 +249,14 @@ export default function Home() {
     .find((snapshot) => snapshot.date < todayKey) || null;
   const latestSnapshot = portfolioSnapshots[portfolioSnapshots.length - 1] || null;
   const comparisonSnapshot = previousSnapshot || latestSnapshot;
-  const dailyDeltaUsd = comparisonSnapshot ? totalNeto - (comparisonSnapshot.totals?.netUsd || 0) : null;
-  const dailyDeltaPct = comparisonSnapshot && comparisonSnapshot.totals?.netUsd
+  const baseUsd = comparisonSnapshot?.totals?.netUsd;
+  const dailyDeltaUsd = comparisonSnapshot?.isComplete !== false && Number.isFinite(baseUsd) ? totalNeto - baseUsd : null;
+  const dailyDeltaPct = dailyDeltaUsd !== null && baseUsd
     ? (dailyDeltaUsd / comparisonSnapshot.totals.netUsd) * 100
     : null;
   const sparkRows = portfolioSnapshots
     .slice(-9)
-    .map((snapshot) => ({ date: snapshot.date, value: snapshot.totals?.netUsd || 0 }));
+    .map((snapshot) => ({ date: snapshot.date, value: snapshot.isComplete === false ? null : snapshot.totals?.netUsd }));
   const hasTodayInSpark = sparkRows.some((row) => row.date === todayKey);
   const sparklineRows = totalNeto > 0 && !hasTodayInSpark
     ? [...sparkRows, { date: todayKey, value: totalNeto }]
@@ -349,7 +352,7 @@ export default function Home() {
           </div>
           {comparisonSnapshot && (
             <div className="h-daily-change mt-3">
-              <span className="h-daily-label">vs {comparisonSnapshot.date}</span>
+              <span className="h-daily-label">vs {comparisonSnapshot.date}{comparisonSnapshot.isComplete === false ? ' · cierre parcial' : ''}</span>
               <span className={`h-daily-value ${dailyDeltaUsd >= 0 ? 'is-up' : 'is-down'}`}>
                 {formatUsdSigned(dailyDeltaUsd)} · {formatPctSigned(dailyDeltaPct)}
               </span>

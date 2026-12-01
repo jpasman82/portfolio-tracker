@@ -76,3 +76,16 @@ describe('morning previous-close Firestore create-only publication', () => {
     await assertFails(setDoc(doc(client, 'portfolioDailySnapshots', '2026-09-16'), { source: 'client' }));
   });
 });
+
+it('upgrades a partial official snapshot with concurrent REST writers using the same frozen holdings', async () => {
+  const source = responseData();
+  source.acciones.result[0].previous_close = null;
+  expect((await execute(source)).status).toBe('PARTIAL');
+  const partial = (await store.list('portfolioDailySnapshots'))[0].data;
+  expect(partial.totals.netUsd).toBeNull();
+  expect(partial.brokers[0].assets[0].quantity).toBe(2);
+  await Promise.all([execute(), execute(source)]);
+  const saved = await store.list('portfolioDailySnapshots');
+  expect(saved).toHaveLength(1);
+  expect(saved[0].data).toMatchObject({ isComplete: true, totals: { netArs: 200 } });
+});

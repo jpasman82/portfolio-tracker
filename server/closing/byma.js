@@ -33,7 +33,12 @@ export function createBymaClient({ env = process.env, fetchImpl = fetch } = {}) 
       };
       const primary = await fetchSettlement('0002');
       if (!fallbackSettlement) return primary;
-      const fallback = await fetchSettlement(fallbackSettlement);
+      let fallback;
+      try {
+        fallback = await fetchSettlement(fallbackSettlement);
+      } catch {
+        return { ...primary, supplementalError: 'BYMA_SUPPLEMENT_UNAVAILABLE' };
+      }
       const primarySymbols = new Set(primary.result.map((row) => String(row?.symbol || '').trim().toUpperCase()));
       return {
         ...primary,
