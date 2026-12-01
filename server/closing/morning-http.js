@@ -68,6 +68,8 @@ export async function handleMorning(req, res) {
     });
     return res.status(200).json({ ok: true, ...state });
   } catch (error) {
+    console.error(JSON.stringify({ event: 'morning_valuation_failed', informationDate,
+      ...publicError(error, 'MORNING_PREVIOUS_CLOSE', null) }));
     const status = error.code === 'EXISTING_SNAPSHOT_CONFLICT' ? 409 : 503;
     const safeMissing = error.code === 'MISSING_REQUIRED_PREVIOUS_CLOSE'
       && Array.isArray(error.details?.missing) ? error.details.missing : undefined;

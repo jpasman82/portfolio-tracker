@@ -4,8 +4,8 @@ import { MORNING_POLICY_VERSION, MORNING_PRICE_POLICY,
   freezeMorningInputs, runMorning, VALUATION_SCOPE } from './morning.js';
 import { MemoryStore } from './testSupport.js';
 
-const INFORMATION_DATE = '2026-09-17';
-const CAPTURED_AT = '2026-09-17T13:20:00.000Z';
+const INFORMATION_DATE = '2026-11-27';
+const CAPTURED_AT = '2026-11-27T13:20:00.000Z';
 const spec = {
   acciones: { currency: 'ARS', category: 1 },
   cedears: { currency: 'ARS', category: 23 },
@@ -48,7 +48,7 @@ const byma = (source) => ({ fetchGroup: async (group) => structuredClone(source[
 const execute = async ({ source = responses(), held = positions(), store = new MemoryStore(), now = CAPTURED_AT } = {}) => {
   const result = await runMorning({ informationDate: INFORMATION_DATE, store, byma: byma(source),
     loadPositions: async () => structuredClone(held), now: () => now, log: () => {} });
-  return { result, store, snapshot: (await store.get('portfolioDailySnapshots/2026-09-16'))?.data };
+  return { result, store, snapshot: (await store.get('portfolioDailySnapshots/2026-11-26'))?.data };
 };
 
 describe('versioned BYMA 2026 calendar', () => {
@@ -79,27 +79,27 @@ describe('morning previous-close valuation', () => {
   it('publishes a complete brokers-only snapshot when every previous_close exists', async () => {
     const { result, snapshot } = await execute();
     expect(result).toMatchObject({ status: 'COMPLETE', publicationStatus: 'PUBLISHED',
-      informationDate: INFORMATION_DATE, valuationDate: '2026-09-16' });
+      informationDate: INFORMATION_DATE, valuationDate: '2026-11-26' });
     expect(snapshot).toMatchObject({ pricePolicy: MORNING_PRICE_POLICY, policyVersion: MORNING_POLICY_VERSION,
       valuationScope: 'BROKERS_ONLY', inputSource: 'brokerPositions', informationDate: INFORMATION_DATE,
-      valuationDate: '2026-09-16', isComplete: true });
+      valuationDate: '2026-11-26', isComplete: true });
   });
 
-  it('fails closed when a held ticker has no positive previous_close', async () => {
+  it('persists the position and marks its value pending when it has no positive previous_close', async () => {
     const source = responses();
     source.acciones.result[0].previous_close = 0;
-    await expect(execute({ source })).rejects.toMatchObject({ code: 'MISSING_REQUIRED_PREVIOUS_CLOSE' });
+    const { snapshot } = await execute({ source });
+    expect(snapshot).toMatchObject({ isComplete: false, totals: { netUsd: null } });
+    expect(snapshot.brokers[0].assets[0]).toMatchObject({ ticker: 'GGAL', quantity: 1, valueUsd: null });
   });
 
   it('reports every missing requirement with safe broker, mapping and identity diagnostics', async () => {
     const source = responses();
     source.acciones.result[0].previous_close = 0;
     source.bonosUSD.result[0].previous_close = null;
-    let failure;
-    try { await execute({ source, held: positions('GGAL', -2) }); } catch (error) { failure = error; }
-    expect(failure).toMatchObject({ code: 'MISSING_REQUIRED_PREVIOUS_CLOSE' });
-    expect(failure.details.missing).toHaveLength(2);
-    expect(failure.details.missing).toEqual(expect.arrayContaining([
+    const { snapshot } = await execute({ source, held: positions('GGAL', -2) });
+    expect(snapshot.missing).toHaveLength(2);
+    expect(snapshot.missing).toEqual(expect.arrayContaining([
       expect.objectContaining({ requirementKey: 'acciones+cedears:GGAL', ticker: 'GGAL',
         groups: ['acciones', 'cedears'], positions: [{ broker: 'one', quantity: -2,
           localTicker: 'GGAL', providerSymbol: 'GGAL' }], reasons: ['MISSING_PREVIOUS_CLOSE'],
@@ -113,9 +113,8 @@ describe('morning previous-close valuation', () => {
   it('reports BYMA_ROW_NOT_FOUND when the expected provider symbol is absent', async () => {
     const source = responses();
     source.acciones.result = source.acciones.result.filter((item) => item.symbol !== 'GGAL');
-    let failure;
-    try { await execute({ source }); } catch (error) { failure = error; }
-    expect(failure.details.missing).toContainEqual(expect.objectContaining({
+    const { snapshot } = await execute({ source });
+    expect(snapshot.missing).toContainEqual(expect.objectContaining({
       ticker: 'GGAL', reasons: ['BYMA_ROW_NOT_FOUND'], candidates: [],
     }));
   });
@@ -131,14 +130,15 @@ describe('morning previous-close valuation', () => {
   it('requires a price for a negative quantity', async () => {
     const source = responses();
     source.acciones.result[0].previous_close = 0;
-    await expect(execute({ source, held: positions('GGAL', -1) }))
-      .rejects.toMatchObject({ code: 'MISSING_REQUIRED_PREVIOUS_CLOSE' });
+    const { snapshot } = await execute({ source, held: positions('GGAL', -1) });
+    expect(snapshot.brokers[0].assets[0]).toMatchObject({ quantity: -1, valueUsd: null });
   });
 
-  it('rejects incompatible BYMA Date values across the five groups', async () => {
+  it('discards stale groups while valuing holdings covered by valid groups', async () => {
     const source = responses();
-    source.bonosEXT.result[0].Date = '2026-09-16';
-    await expect(execute({ source })).rejects.toMatchObject({ code: 'BYMA_INFORMATION_DATE_MISMATCH' });
+    source.bonosEXT.result[0].Date = '2026-11-26';
+    const { snapshot } = await execute({ source });
+    expect(snapshot).toMatchObject({ isComplete: true, groupErrors: { bonosEXT: 'BYMA_INFORMATION_DATE_MISMATCH' } });
   });
 
   it('computes MEP only from AL30 and AL30D previous_close of the same information date', async () => {
@@ -183,8 +183,8 @@ describe('morning previous-close valuation', () => {
   });
 
   it('does not generalize the CO26 last-known fallback to another missing ticker', async () => {
-    await expect(execute({ held: positions('MISS', 1, { price: 5089 }) }))
-      .rejects.toMatchObject({ code: 'MISSING_REQUIRED_PREVIOUS_CLOSE' });
+    const { snapshot } = await execute({ held: positions('MISS', 1, { price: 5089 }) });
+    expect(snapshot).toMatchObject({ fallbackPrices: [], totals: { netUsd: null } });
   });
 
   it('treats BPA11 as a CEDEAR even when the persisted legacy flag says bond', async () => {
@@ -221,8 +221,8 @@ describe('morning previous-close valuation', () => {
     expect(input.requirements).toContainEqual({
       key: 'acciones+cedears:FUTURE', groups: ['acciones', 'cedears'], symbols: ['FUTURE'],
     });
-    await expect(execute({ held: positions('FUTURE', 3) }))
-      .rejects.toMatchObject({ code: 'MISSING_REQUIRED_PREVIOUS_CLOSE' });
+    const { snapshot } = await execute({ held: positions('FUTURE', 3) });
+    expect(snapshot.assets).toContainEqual({ ticker: 'FUTURE', quantity: 3, valueArs: null, valueUsd: null });
   });
 
   it('values PESOS and CABLE as explicit broker cash balances without cached prices', async () => {
@@ -262,26 +262,27 @@ describe('morning previous-close valuation', () => {
     expect(snapshot.brokers[0].assets.find((asset) => asset.ticker === 'BA37D').unitPriceUsd).toBe(0.02);
   });
 
-  it('does not publish when either MEP leg is missing', async () => {
+  it('keeps ARS valuation while USD conversion awaits its MEP leg', async () => {
     const source = responses();
     source.bonosUSD.result[0].previous_close = null;
-    await expect(execute({ source })).rejects.toMatchObject({ code: 'MISSING_REQUIRED_PREVIOUS_CLOSE' });
+    const { snapshot } = await execute({ source });
+    expect(snapshot).toMatchObject({ rates: { mep: null }, totals: { netArs: 100, netUsd: null } });
   });
 
   it('repeating the same policy, positions and prices is an idempotent no-op', async () => {
     const store = new MemoryStore();
     expect((await execute({ store })).result.publicationStatus).toBe('PUBLISHED');
-    const before = await store.get('portfolioDailySnapshots/2026-09-16');
-    const repeated = await execute({ store, now: '2026-09-17T14:00:00.000Z' });
+    const before = await store.get('portfolioDailySnapshots/2026-11-26');
+    const repeated = await execute({ store, now: '2026-11-27T14:00:00.000Z' });
     expect(repeated.result.publicationStatus).toBe('NOOP');
-    expect(await store.get('portfolioDailySnapshots/2026-09-16')).toEqual(before);
+    expect(await store.get('portfolioDailySnapshots/2026-11-26')).toEqual(before);
   });
 
   it('preserves an existing manual or incompatible snapshot and reports conflict', async () => {
     const store = new MemoryStore();
-    await store.commit([{ path: 'portfolioDailySnapshots/2026-09-16', data: { source: 'manual', totals: { netUsd: 9 } } }]);
+    await store.commit([{ path: 'portfolioDailySnapshots/2026-11-26', data: { source: 'manual', totals: { netUsd: 9 } } }]);
     await expect(execute({ store })).rejects.toMatchObject({ code: 'EXISTING_SNAPSHOT_CONFLICT' });
-    expect((await store.get('portfolioDailySnapshots/2026-09-16')).data.source).toBe('manual');
+    expect((await store.get('portfolioDailySnapshots/2026-11-26')).data.source).toBe('manual');
   });
 
   it('has no Loans, Activos, Reclus or nonBrokerAssets input path', async () => {
@@ -294,19 +295,16 @@ describe('morning previous-close valuation', () => {
   it('never falls back to trade, closing_price or a cached local price', async () => {
     const source = responses();
     source.acciones.result[0] = quote('acciones', 'GGAL', 0, { trade: 500, closing_price: 600 });
-    await expect(execute({ source, held: positions('GGAL', 1, { price: 700 }) }))
-      .rejects.toMatchObject({ code: 'MISSING_REQUIRED_PREVIOUS_CLOSE' });
+    const { snapshot } = await execute({ source, held: positions('GGAL', 1, { price: 700 }) });
+    expect(snapshot).toMatchObject({ isComplete: false, totals: { netUsd: null }, fallbackPrices: [] });
   });
 
   it('keeps Acciones and CEDEAR identity distinct', async () => {
     const source = responses();
     source.cedears.result.push(quote('cedears', 'GGAL', 90));
-    await expect(execute({ source })).rejects.toMatchObject({
-      code: 'MISSING_REQUIRED_PREVIOUS_CLOSE',
-      details: {
-        missing: [expect.objectContaining({ reasons: ['AMBIGUOUS_PREVIOUS_CLOSE'] })],
-      },
-    });
+    const { snapshot } = await execute({ source });
+    expect(snapshot.missing).toContainEqual(expect.objectContaining({ reasons: ['AMBIGUOUS_PREVIOUS_CLOSE'] }));
+    expect(snapshot.totals.netArs).toBeNull();
   });
 
   it('does not write brokerPositions as a valuation side effect', async () => {
@@ -314,4 +312,123 @@ describe('morning previous-close valuation', () => {
     expect(await store.list('brokerPositions')).toEqual([]);
     expect(await store.list('portfolioDailySnapshots')).toHaveLength(1);
   });
+});
+
+describe('durable partial close and recovery', () => {
+  const path = 'portfolioDailySnapshots/2026-11-26';
+  it('saves frozen positions before BYMA, handles a full outage and resumes after positions change', async () => {
+    const store = new MemoryStore();
+    const result = await runMorning({ informationDate: INFORMATION_DATE, store, loadPositions: async () => positions(),
+      byma: { async fetchGroup() {
+        expect((await store.get(path)).data.phase).toBe('AWAITING_QUOTES');
+        throw new Error('outage');
+      } }, now: () => CAPTURED_AT, log: () => {} });
+    expect(result.status).toBe('PARTIAL');
+    const first = (await store.get(path)).data;
+    expect(first).toMatchObject({ rates: { mep: null }, totals: { netUsd: null }, groupErrors: { acciones: 'BYMA_GROUP_UNAVAILABLE' } });
+    expect(first.frozenInput.positions[0].data.assets[0].quantity).toBe(1);
+    const { snapshot } = await execute({ store, held: positions('GGAL', 400) });
+    expect(snapshot.brokers[0].assets[0].quantity).toBe(1);
+    expect(snapshot.isComplete).toBe(true);
+    expect(await store.list('portfolioDailySnapshots')).toHaveLength(1);
+  });
+
+  it('retains known prices across retries with complementary coverage', async () => {
+    const one = responses();
+    one.acciones.result[0].previous_close = null;
+    const store = new MemoryStore();
+    const held = [{ id: 'one', data: { debt: 1, assets: [
+      { ticker: 'GGAL', quantity: 2 }, { ticker: 'AAPL', quantity: 10 },
+    ] } }];
+    const { snapshot: partial } = await execute({ source: one, store, held });
+    expect(partial).toMatchObject({ totals: { netUsd: null, debtUsd: 1 }, knownAssets: { valueUsd: 3 } });
+    const two = responses();
+    two.cedears.result[0].previous_close = null;
+    const { snapshot } = await execute({ source: two, store, held });
+    expect(snapshot).toMatchObject({ isComplete: true, totals: { netUsd: 2.2, netArs: 2200 } });
+  });
+
+  it('uses only a dated matching official reference, labels estimates and upgrades them', async () => {
+    const store = new MemoryStore();
+    const priorDate = previousTradingSession('2026-11-26');
+    const prior = responses();
+    for (const group of Object.values(prior)) for (const q of group.result) q.Date = '2026-11-26';
+    await runMorning({ informationDate: '2026-11-26', store, byma: byma(prior), loadPositions: async () => positions(),
+      now: () => '2026-11-26T12:00:00Z', log: () => {} });
+    expect((await store.get('portfolioDailySnapshots/' + priorDate)).data.isComplete).toBe(true);
+    const current = responses();
+    current.acciones.result[0].previous_close = 0;
+    const { snapshot: partial } = await execute({ store, source: current });
+    expect(partial).toMatchObject({ isComplete: false, totals: { netArs: 100 }, fallbackPrices: [
+      { providerSymbol: 'GGAL', source: 'PRIOR_OFFICIAL_SNAPSHOT', providerDate: '2026-11-26', stale: true }] });
+    current.acciones.result[0].previous_close = 110;
+    const { snapshot: fixed } = await execute({ store, source: current });
+    expect(fixed).toMatchObject({ isComplete: true, totals: { netArs: 110 }, fallbackPrices: [] });
+  });
+
+  it('preserves the better close across a race, lost acknowledgement and a later outage', async () => {
+    const store = new MemoryStore();
+    const partial = responses();
+    partial.acciones.result[0].previous_close = 0;
+    store.afterCommit = async () => { throw new Error('lost acknowledgement'); };
+    await Promise.all([execute({ store }), execute({ store, source: partial })]);
+    const saved = await store.get(path);
+    expect(saved.data.isComplete).toBe(true);
+    expect((await execute({ store, source: partial })).result.publicationStatus).toBe('NOOP');
+    expect(await store.get(path)).toEqual(saved);
+  });
+
+  it('reports failed storage and never claims a persisted close', async () => {
+    const store = new MemoryStore();
+    store.beforeCommit = async () => { throw new Error('write failed'); };
+    await expect(execute({ store })).rejects.toThrow('write failed');
+    expect(await store.get(path)).toBeNull();
+  });
+});
+
+it('keeps a prior complete v4 close readable without contacting the provider on a retry', async () => {
+  const store = new MemoryStore();
+  const { snapshot } = await execute();
+  const path = 'portfolioDailySnapshots/2026-11-26';
+  await store.commit([{ path, data: { ...snapshot, policyVersion: 'morning-previous-close-v4' } }]);
+  const before = await store.get(path);
+  const unexpected = () => { throw new Error('must not need external inputs'); };
+  const retry = await runMorning({ informationDate: INFORMATION_DATE, store,
+    loadPositions: unexpected, byma: { fetchGroup: unexpected }, now: () => CAPTURED_AT, log: () => {} });
+  expect(retry).toMatchObject({ status: 'COMPLETE', publicationStatus: 'NOOP' });
+  expect(await store.get(path)).toEqual(before);
+});
+
+it('preserves nominal units, USD-native value, and debt when MEP cannot be built', async () => {
+  const source = responses();
+  source.bonosARS.result[0].previous_close = 0;
+  const held = [{ id: 'jpm', data: { debt: 1, assets: [{ ticker: 'AL30', quantity: 200, isBond: true }] } }];
+  const { snapshot } = await execute({ source, held });
+  expect(snapshot).toMatchObject({ isComplete: false, rates: { mep: null },
+    totals: { assetsUsd: 2.4, debtUsd: 1, netUsd: 1.4, netArs: null } });
+});
+
+it('needs both equity segments to disambiguate a symbol but ignores an unrelated bond outage', async () => {
+  const source = responses();
+  source.cedears = { error: new Error('outage') };
+  const { snapshot } = await execute({ source });
+  expect(snapshot.missing).toContainEqual(expect.objectContaining({
+    ticker: 'GGAL', reasons: expect.arrayContaining(['INCOMPLETE_GROUP_COVERAGE']),
+  }));
+  expect(snapshot.totals.netArs).toBeNull();
+});
+
+it('keeps concurrent complementary partial observations with optimistic locking', async () => {
+  const store = new MemoryStore();
+  const held = [{ id: 'one', data: { debt: 0, assets: [
+    { ticker: 'GGAL', quantity: 2 }, { ticker: 'AAPL', quantity: 1 },
+  ] } }];
+  const left = responses();
+  left.acciones.result[0].previous_close = 0;
+  const right = responses();
+  right.cedears.result[0].previous_close = 0;
+  await Promise.all([execute({ store, source: left, held }), execute({ store, source: right, held })]);
+  const saved = await store.list('portfolioDailySnapshots');
+  expect(saved).toHaveLength(1);
+  expect(saved[0].data).toMatchObject({ isComplete: true, totals: { netArs: 500 }, fallbackPrices: [] });
 });

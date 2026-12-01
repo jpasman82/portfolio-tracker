@@ -24,4 +24,18 @@ describe('BYMA morning settlement fallback', () => {
       { symbol: 'CO26', previous_close: 50 },
     ]);
   });
+  it('retains primary quotes if the supplementary settlement is unavailable', async () => {
+    const client = createBymaClient({
+      env: { BYMA_CLIENT_ID: 'id', BYMA_CLIENT_SECRET: 'secret' },
+      fetchImpl: async (url) => {
+        if (url.endsWith('/oauth/token/')) return response({ access_token: 'test' });
+        if (url.includes('settlPeriod=0002')) return response({ result: [{ symbol: 'AL30' }] });
+        throw new Error('provider unavailable');
+      },
+    });
+    expect(await client.fetchGroup('bonosARS', { fallbackSettlement: '0001' })).toEqual({
+      result: [{ symbol: 'AL30' }], supplementalError: 'BYMA_SUPPLEMENT_UNAVAILABLE',
+    });
+  });
+
 });
