@@ -10,6 +10,22 @@ Herramienta personal de seguimiento de cartera de inversiones para mercados arge
 
 ---
 
+## Uso del bot de Telegram en Portafolio
+
+Al proponer una tarea, recomendá **en este chat** o **con el orquestador** y explicá el motivo en una frase. Una consulta, una comparación o una decisión de negocio suele resolverse en el chat. Conviene delegar cuando hay un objetivo acotado en el repo y una prueba que el ejecutor puede correr. Si una tarea combina ambas cosas, separá la decisión del trabajo verificable. Una propuesta queda a la espera de que el usuario elija.
+
+Cuando el usuario diga «usá el orquestador», el canal por defecto para un encargo nuevo de este proyecto es el bot de Telegram. Prepará un único mensaje con esta forma:
+
+```text
+/nuevo portafolio <objetivo y criterio de terminado>. Entorno y alcance: <dónde y qué se puede tocar>. Verificación: <prueba y evidencia esperada>. Continuidad y límites: <referencia aceptada y permisos pertinentes>.
+```
+
+Completá los campos con el contexto del proyecto. Si continúa otro encargo, incluí su número, rama, SHA aceptado y trabajo pendiente, y pedí verificar la base antes de editar. Si ya existe un encargo abierto para el objetivo, usá su número y retomá el hilo. Si el chat tiene una vía autorizada al bot, enviá el pedido una vez y registrá el número que devuelve. Si carece de esa vía, entregá el mensaje listo para pegar en Telegram e indicá que está pendiente de envío. La bandeja de oficina es otro canal: respetá la titularidad de los encargos que ya conduce y evitá el doble despacho.
+
+El Control del bot prepara el prompt efectivo y selecciona ejecutor, modelo y esfuerzo entre las opciones habilitadas. El orquestador transmite los mensajes y guarda el recibo. Usá `/estado` para el seguimiento y `/recibo <id>` para leer el cierre. Contrastá la prueba y el entorno del recibo con lo pedido. Si el resultado es parcial, informá qué falta y quién puede completarlo. Delegar conserva los límites de acceso, gasto y publicación vigentes.
+
+Identificá el circuito (por ejemplo, valuación o cierre diario), la fecha relevante y la fuente de los datos de prueba. Podés delegar la reproducción de un cierre con una cotización ausente usando una cartera ficticia. Si falta definir el criterio de valuación, resolvelo en el chat antes de implementar. Para acreditar un cierre real hace falta evidencia del registro guardado en el entorno autorizado. Mantené posiciones personales, saldos y credenciales fuera del mensaje y del recibo.
+
 ## Stack tecnológico
 
 | Capa | Tecnología |
