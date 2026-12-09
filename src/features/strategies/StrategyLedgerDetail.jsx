@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { db, auth } from '../../firebase/config';
-import { fetchAllPrices, getMepRate } from '../../utils/priceService';
 import { parseNum } from '../../utils/numberFormat';
 import { createStrategyRepository } from './strategyRepository';
+import { fetchStrategyMarketPrices, strategyLivePrices } from './strategyMarketPrices';
 import { StrategyDecimal as D, positionKey } from './strategyModel';
 import { formatStrategyAmount, parseStrategyAmount, positionPerformance, strategyMetrics, strategyQuote } from './strategyUi';
 import { benchmarkPosition } from './strategyBenchmark';
@@ -18,31 +18,35 @@ const localized = value => new D(value).toFixed().replace('.', ',');
 const money = (value, currency) => value == null ? '—' : `${currency === 'ARS' ? '$' : 'USD'} ${formatStrategyAmount(value)}`;
 const percent = (value, unit = '%') => value == null ? '—' : `${value >= 0 ? '+' : ''}${value.toFixed(1)}${unit}`;
 
-function quoteDrafts(ledger, livePrices) {
+function quoteDrafts(ledger, market) {
+  const { strategy, balances } = ledger;
+  const initialPositions = strategy.initialPortfolio?.positions ?? [];
+  const livePrices = strategy.isClosed ? {} : strategyLivePrices(balances.positions, market);
+  const liveInitialPrices = strategy.isClosed ? {} : strategyLivePrices(initialPositions, market);
   const prices = {};
   const estimated = [];
-  ledger.balances.positions.forEach(position => {
+  balances.positions.forEach(position => {
     const key = positionKey(position);
-    const live = position.currency === 'ARS' && !ledger.strategy.isClosed ? livePrices[position.ticker] : null;
-    const quote = strategyQuote(position, ledger.strategy.currentPricesFromDb);
+    const live = livePrices[key];
+    const quote = strategyQuote(position, strategy.currentPricesFromDb);
     prices[key] = localized(live ?? quote.price);
     if (live == null && quote.estimated) estimated.push(key);
   });
   const soldPrices = {};
-  (ledger.strategy.soldAssets ?? []).forEach(asset => {
+  (strategy.soldAssets ?? []).forEach(asset => {
     const ticker = asset.ticker?.trim().toUpperCase();
     if (!ticker) return;
-    soldPrices[ticker] = localized((!ledger.strategy.isClosed ? livePrices[ticker] : null)
-      ?? ledger.strategy.soldCurrentPricesFromDb?.[ticker] ?? ledger.strategy.soldCurrentPricesFromDb?.[asset.ticker] ?? benchmarkPosition(ledger.strategy, asset).equivalentInitialPrice);
+    soldPrices[ticker] = localized((!strategy.isClosed ? market.arsPrices[ticker] : null)
+      ?? strategy.soldCurrentPricesFromDb?.[ticker] ?? strategy.soldCurrentPricesFromDb?.[asset.ticker] ?? benchmarkPosition(strategy, asset).equivalentInitialPrice);
   });
   const initialPrices = {};
   const initialEstimated = [];
-  (ledger.strategy.initialPortfolio?.positions ?? []).forEach(position => {
+  initialPositions.forEach(position => {
     const key = positionKey(position);
-    const live = position.currency === 'ARS' && !ledger.strategy.isClosed ? livePrices[position.ticker] : null;
-    if (live == null && ledger.strategy.initialPortfolioPricesFromDb?.[key] == null) initialEstimated.push(key);
-    initialPrices[key] = localized(live ?? ledger.strategy.initialPortfolioPricesFromDb?.[key]
-      ?? initialPortfolioPosition(ledger.strategy, position).equivalentInitialPrice);
+    const live = liveInitialPrices[key];
+    if (live == null && strategy.initialPortfolioPricesFromDb?.[key] == null) initialEstimated.push(key);
+    initialPrices[key] = localized(live ?? strategy.initialPortfolioPricesFromDb?.[key]
+      ?? initialPortfolioPosition(strategy, position).equivalentInitialPrice);
   });
   return { prices, soldPrices, initialPrices, initialEstimated, estimated };
 }
@@ -66,16 +70,16 @@ export default function StrategyLedgerDetail({ strategyId }) {
   const [saving, setSaving] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
-  const applyData = useCallback((next, priceMap) => {
-    const drafts = quoteDrafts(next, priceMap);
+  const applyData = useCallback((next, market) => {
+    const drafts = quoteDrafts(next, market);
     setLedger(next); setPrices(drafts.prices); setSoldPrices(drafts.soldPrices); setInitialPrices(drafts.initialPrices); setInitialEstimated(drafts.initialEstimated); setEstimated(drafts.estimated);
     setName(next.strategy.eventName ?? '');
-    setUsdRate(localized((!next.strategy.isClosed ? getMepRate() : null) || next.strategy.currentUsdRateFromDb || next.strategy.initialUsdRate || 1));
+    setUsdRate(localized((!next.strategy.isClosed ? market.mep : null) || next.strategy.currentUsdRateFromDb || next.strategy.initialUsdRate || 1));
   }, []);
   useEffect(() => {
     let active = true;
-    Promise.all([repository.load(strategyId), fetchAllPrices().catch(() => ({}))])
-      .then(([next, priceMap]) => { if (active) applyData(next, priceMap); })
+    Promise.all([repository.load(strategyId), fetchStrategyMarketPrices()])
+      .then(([next, market]) => { if (active) applyData(next, market); })
       .catch(cause => { if (active) setError(cause.message); });
     return () => { active = false; };
   }, [strategyId, applyData]);
@@ -84,8 +88,8 @@ export default function StrategyLedgerDetail({ strategyId }) {
     setRefreshing(true);
     setError('');
     try {
-      const [next, priceMap] = await Promise.all([repository.load(strategyId), fetchAllPrices().catch(() => ({}))]);
-      applyData(next, priceMap);
+      const [next, market] = await Promise.all([repository.load(strategyId), fetchStrategyMarketPrices()]);
+      applyData(next, market);
     } catch (cause) { setError(cause.message); }
     finally { setRefreshing(false); }
   }

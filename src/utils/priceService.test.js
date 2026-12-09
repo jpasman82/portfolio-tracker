@@ -6,6 +6,7 @@ vi.mock('./bymaService', () => ({ bymaGet: mocks.bymaGet }));
 vi.mock('./marketHours', () => ({ esMercadoAbierto: () => true }));
 
 import { fetchAllPrices, getBrokerLivePrice, getPriceMeta, getPriceRows } from './priceService.js';
+import { fetchStrategyMarketPrices, strategyLivePrices } from '../features/strategies/strategyMarketPrices.js';
 
 const quote = (symbol, trade, previous_close = trade) => ({ symbol, trade, previous_close });
 const settlePrices = async () => {
@@ -89,6 +90,36 @@ describe('BYMA settlement coverage', () => {
     const prices = await settlePrices();
     expect(getBrokerLivePrice('CO26', prices, { isUSD: true, mepRate: 1500 })).toBe(3.8537);
   });
+});
+
+it.each([
+  { usdLeg: 60, fallbackMep: null, quoteUSD: '3.2' },
+  { usdLeg: 0, fallbackMep: 1600, quoteUSD: '3' },
+  { usdLeg: 0, fallbackMep: null, quoteUSD: undefined },
+])('uses the ARS CEDEAR quote for USD strategy positions with MEP $usdLeg / $fallbackMep', async ({ usdLeg, fallbackMep, quoteUSD }) => {
+  mocks.bymaGet.mockImplementation(async (endpoint) => {
+    if (endpoint.includes('group=CEDEARS')) return { result: [quote('IBIT', 4800)] };
+    if (endpoint.includes('group=ACCIONES')) return { result: [quote('OTHER', 6000)] };
+    if (endpoint.includes('fixed_income') && endpoint.includes('settlPeriod=0002')) {
+      if (endpoint.includes('currency=ARS')) return { result: [quote('AL30', 90000)] };
+      if (endpoint.includes('currency=USD')) return { result: [quote('AL30D', usdLeg)] };
+      if (endpoint.includes('currency=EXT')) return { result: [quote('AL30C', 55)] };
+    }
+    return { result: [] };
+  });
+  fetch.mockResolvedValue({ json: async () => ({ venta: fallbackMep }) });
+
+  const pending = fetchStrategyMarketPrices();
+  await vi.runAllTimersAsync();
+  const market = await pending;
+  const prices = strategyLivePrices([
+    { ticker: 'IBIT', currency: 'USD', priceDivisor: '1' },
+    { ticker: 'IBIT', currency: 'ARS' },
+    { ticker: 'OTHER', currency: 'USD' },
+    { ticker: 'AL30D', currency: 'USD', priceDivisor: '100' },
+  ], market);
+
+  expect(prices).toEqual({ 'IBIT:ARS': 4800, ...(quoteUSD === undefined ? {} : { 'IBIT:USD': quoteUSD }) });
 });
 
 it('comparte una consulta entre pantallas y reintenta el grupo que recibió 429', async () => {

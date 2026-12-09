@@ -7,7 +7,7 @@ import { deleteLegacyStrategy } from '../features/strategies/strategyRepository'
 import { Link } from 'react-router-dom';
 import AppBottomNav from '../components/AppBottomNav';
 import LogoutButton from '../components/LogoutButton';
-import { fetchAllPrices, getMepRate } from '../utils/priceService';
+import { fetchStrategyMarketPrices, strategyLivePrices } from '../features/strategies/strategyMarketPrices';
 import { useHideBottomNavOnScroll } from '../utils/useHideBottomNavOnScroll';
 import { parseNum } from '../utils/numberFormat';
 import { esDespuesDelCierre, esMercadoAbierto, fechaMercadoKey } from '../utils/marketHours';
@@ -20,34 +20,29 @@ const msHastaProximoMinuto = (date = new Date()) => {
 };
 
 async function loadStrategyEvents() {
-  const [priceMap, querySnapshot] = await Promise.all([
-    fetchAllPrices().catch(() => ({})), getDocs(collection(db, 'rotations')),
+  const [market, querySnapshot] = await Promise.all([
+    fetchStrategyMarketPrices(), getDocs(collection(db, 'rotations')),
   ]);
-  const mepRate = getMepRate();
   const data = querySnapshot.docs.map(document => {
     const rotation = { id: document.id, ...document.data() };
     if (rotation.isClosed) return rotation;
-    const currentPricesFromByma = { ...(rotation.currentPricesFromDb || {}) };
+    const positions = rotation.ledgerBalances?.positions || rotation.boughtAssetsFromDb || rotation.boughtAssets || [];
+    const currentPricesFromByma = {
+      ...rotation.currentPricesFromDb,
+      ...strategyLivePrices(positions, market),
+    };
     const soldCurrentPricesFromByma = { ...(rotation.soldCurrentPricesFromDb || {}) };
-    const initialPortfolioPricesFromByma = { ...(rotation.initialPortfolioPricesFromDb || {}) };
-    (rotation.ledgerBalances?.positions || rotation.boughtAssetsFromDb || rotation.boughtAssets || []).forEach(asset => {
-      const ticker = asset.ticker?.toUpperCase().trim();
-      if (ticker && priceMap[ticker] !== undefined && (!asset.currency || asset.currency === 'ARS')) {
-        currentPricesFromByma[asset.currency ? `${ticker}:${asset.currency}` : ticker] = priceMap[ticker];
-      }
-    });
-    (rotation.initialPortfolio?.positions || []).forEach(position => {
-      if (position.currency === 'ARS' && priceMap[position.ticker] !== undefined) {
-        initialPortfolioPricesFromByma[`${position.ticker}:${position.currency}`] = priceMap[position.ticker];
-      }
-    });
+    const initialPortfolioPricesFromByma = {
+      ...rotation.initialPortfolioPricesFromDb,
+      ...strategyLivePrices(rotation.initialPortfolio?.positions || [], market),
+    };
     (rotation.soldAssets || []).forEach(asset => {
       const ticker = asset.ticker?.toUpperCase().trim();
-      if (ticker && priceMap[ticker] !== undefined) soldCurrentPricesFromByma[ticker] = priceMap[ticker];
+      if (ticker && market.arsPrices[ticker] !== undefined) soldCurrentPricesFromByma[ticker] = market.arsPrices[ticker];
     });
     return {
       ...rotation, currentPricesFromByma, soldCurrentPricesFromByma, initialPortfolioPricesFromByma,
-      currentUsdRateFromByma: mepRate || rotation.currentUsdRateFromDb || rotation.initialUsdRate || 1,
+      currentUsdRateFromByma: market.mep || rotation.currentUsdRateFromDb || rotation.initialUsdRate || 1,
     };
   });
   return data.sort((a, b) => a.isClosed === b.isClosed
