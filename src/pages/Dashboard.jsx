@@ -19,12 +19,16 @@ const msHastaProximoMinuto = (date = new Date()) => {
   return transcurrido === 0 ? MS_POR_MINUTO : MS_POR_MINUTO - transcurrido;
 };
 
-async function loadStrategyEvents() {
-  const [market, querySnapshot] = await Promise.all([
-    fetchStrategyMarketPrices(), getDocs(collection(db, 'rotations')),
-  ]);
-  const data = querySnapshot.docs.map(document => {
-    const rotation = { id: document.id, ...document.data() };
+async function loadStrategyEvents(onStoredEvents) {
+  const marketRequest = fetchStrategyMarketPrices();
+  const querySnapshot = await getDocs(collection(db, 'rotations'));
+  const rotations = querySnapshot.docs.map(document => ({ id: document.id, ...document.data() }));
+  rotations.sort((a, b) => a.isClosed === b.isClosed
+    ? new Date(b.tradeDate) - new Date(a.tradeDate) : a.isClosed ? 1 : -1);
+  onStoredEvents?.(rotations);
+  const market = await marketRequest;
+
+  return rotations.map(rotation => {
     if (rotation.isClosed) return rotation;
     const positions = rotation.ledgerBalances?.positions || rotation.boughtAssetsFromDb || rotation.boughtAssets || [];
     const currentPricesFromByma = {
@@ -45,8 +49,6 @@ async function loadStrategyEvents() {
       currentUsdRateFromByma: market.mep || rotation.currentUsdRateFromDb || rotation.initialUsdRate || 1,
     };
   });
-  return data.sort((a, b) => a.isClosed === b.isClosed
-    ? new Date(b.tradeDate) - new Date(a.tradeDate) : a.isClosed ? 1 : -1);
 }
 
 export default function Dashboard() {
@@ -54,6 +56,7 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  const [waitingForFirstQuotes, setWaitingForFirstQuotes] = useState(false);
   const [mercadoAbierto, setMercadoAbierto] = useState(() => esMercadoAbierto());
   const refreshingRef = useRef(false);
   const mountedRef = useRef(true);
@@ -63,14 +66,22 @@ export default function Dashboard() {
   const refreshStrategies = async ({ initial = false } = {}) => {
     if (refreshingRef.current) return;
     refreshingRef.current = true;
-    if (!initial) {
-      setRefreshing(true);
-      setLoadError('');
-    }
+    setRefreshing(true);
+    setLoadError('');
     try {
-      const data = await loadStrategyEvents();
+      const data = await loadStrategyEvents(initial ? (storedEvents) => {
+        if (!mountedRef.current) return;
+        setEvents(storedEvents);
+        setWaitingForFirstQuotes(true);
+        setLoading(false);
+      } : undefined);
       if (mountedRef.current) {
-        setEvents(data);
+        if (initial) {
+          const byId = new Map(data.map(event => [event.id, event]));
+          setEvents(current => current.map(event => byId.get(event.id) ?? event));
+        } else {
+          setEvents(data);
+        }
         setLoadError('');
       }
     } catch (cause) {
@@ -78,7 +89,10 @@ export default function Dashboard() {
     } finally {
       refreshingRef.current = false;
       if (mountedRef.current) {
-        if (initial) setLoading(false);
+        if (initial) {
+          setWaitingForFirstQuotes(false);
+          setLoading(false);
+        }
         setRefreshing(false);
       }
     }
@@ -117,7 +131,6 @@ export default function Dashboard() {
       window.clearTimeout(refreshTimer);
     };
     // The scheduler starts once; refreshStrategies only uses setters and refs.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleDelete = async (e, id) => {
@@ -182,10 +195,21 @@ export default function Dashboard() {
       </div>
 
       {loadError && <p role="alert" className="text-red-300 text-sm mb-4">No se pudieron cargar las estrategias: {loadError}</p>}
+      {waitingForFirstQuotes && events.some(event => !event.isClosed) && (
+        <p role="status" className="text-teal-300 text-sm mb-4">Actualizando cotizaciones de las estrategias abiertas…</p>
+      )}
 
       {/* Events list */}
       <div className="flex flex-col gap-4 relative z-10">
         {events.map(event => {
+          if (waitingForFirstQuotes && !event.isClosed) {
+            return (
+              <Link key={event.id} to={`/evento/${event.id}`} className="block bg-[#122329] border border-teal-400/10 rounded-2xl p-5">
+                <h3 className="text-lg font-bold text-[#F0FAFA]">{event.eventName}</h3>
+                <span className="text-sm text-[#A8C8C8]">{event.tradeDate}</span>
+              </Link>
+            );
+          }
           if (event.ledgerOpening) return <StrategyLedgerCard key={event.id} strategy={event} />;
           const soldAssets = event.soldAssets || [];
           const boughtAssets = event.boughtAssetsFromDb || event.boughtAssets || [];

@@ -15,13 +15,16 @@ export default function Unified() {
   const [totalUsd, setTotalUsd] = useState(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [hasValuation, setHasValuation] = useState(false);
   const [lastUpdated, setLastUpdated] = useState(null);
   const [missingPrices, setMissingPrices] = useState([]);
   const [mercadoAbierto, setMercadoAbierto] = useState(() => esMercadoAbierto());
   const [pieMode, setPieMode] = useState('cat');
   const [hoverData, setHoverData] = useState(null);
   const [expandedTicker, setExpandedTicker] = useState(null);
-  const animatedRef = useRef(false);
+  const gridRef = useRef(null);
+  const refreshInProgress = useRef(false);
   const bottomNavHidden = useHideBottomNavOnScroll();
 
   const baseColors = ['#2DD4BF', '#34D399', '#FBBF24', '#A78BFA', '#FB923C', '#F472B6', '#4ADE80', '#38BDF8', '#E879F9', '#818CF8', '#FF6B6B', '#22D3EE', '#94A3B8'];
@@ -45,22 +48,39 @@ export default function Unified() {
     setExpandedTicker((current) => current === ticker ? null : ticker);
   };
   const fetchAndGroup = async ({ showLoading = false } = {}) => {
-    if (showLoading) setLoading(true);
+    if (refreshInProgress.current) return;
+    refreshInProgress.current = true;
     setRefreshing(true);
-      try {
-        const valuation = await fetchPortfolioValuation({ refreshPrices: esMercadoAbierto() });
-        setGroupedData(valuation.grouped);
-        setTotalUsd(valuation.totals.netUsd);
-        setMissingPrices(valuation.missingPrices);
-        const timestamps = valuation.brokers.map(broker => Date.parse(broker.lastUpdated)).filter(Number.isFinite);
-        setLastUpdated(timestamps.length ? Math.max(...timestamps) : null);
-      } catch (e) {
-        console.error('[Unified] BYMA refresh:', e.message);
-      }
-      finally {
-        if (showLoading) setLoading(false);
-        setRefreshing(false);
-      }
+    setLoadError('');
+    let displayedStoredData = false;
+    const displayValuation = (valuation) => {
+      setGroupedData(valuation.grouped);
+      setTotalUsd(valuation.totals.netUsd);
+      setMissingPrices(valuation.missingPrices);
+      const timestamps = valuation.brokers.map(broker => Date.parse(broker.lastUpdated)).filter(Number.isFinite);
+      setLastUpdated(timestamps.length ? Math.max(...timestamps) : null);
+      setHasValuation(true);
+    };
+    try {
+      const valuation = await fetchPortfolioValuation({
+        refreshPrices: esMercadoAbierto(),
+        onStoredValuation: showLoading ? (stored) => {
+          displayValuation(stored);
+          displayedStoredData = true;
+          setLoading(false);
+        } : undefined,
+      });
+      displayValuation(valuation);
+    } catch (error) {
+      console.error('[Unified] Error al cargar la cartera:', error.message);
+      setLoadError(showLoading && !displayedStoredData
+        ? 'No se pudo cargar la cartera.'
+        : 'No se pudieron actualizar los valores de la cartera.');
+    } finally {
+      refreshInProgress.current = false;
+      if (showLoading) setLoading(false);
+      setRefreshing(false);
+    }
   };
 
   useEffect(() => {
@@ -86,8 +106,8 @@ export default function Unified() {
   }, []);
 
   useEffect(() => {
-    if (loading || animatedRef.current) return;
-    animatedRef.current = true;
+    const pendingCards = gridRef.current?.querySelectorAll('.u-sub-card:not(.visible)');
+    if (!pendingCards?.length) return;
     const observer = new IntersectionObserver(
       (entries) => {
         entries.forEach((entry) => {
@@ -99,7 +119,7 @@ export default function Unified() {
       },
       { threshold: 0.08, rootMargin: '0px 0px -20px 0px' }
     );
-    document.querySelectorAll('.u-sub-card').forEach((el, i) => {
+    pendingCards.forEach((el, i) => {
       el.style.transitionDelay = `${(i % 4) * 70}ms`;
       observer.observe(el);
     });
@@ -181,14 +201,16 @@ export default function Unified() {
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className={refreshing ? 'animate-spin' : ''} aria-hidden="true">
               <path d="M21 2v6h-6M3 12a9 9 0 0 1 15-6.7L21 8M3 22v-6h6M21 12a9 9 0 0 1-15 6.7L3 16"/>
             </svg>
-            <span>{mercadoAbierto ? 'En vivo' : 'Mercado cerrado'}</span>
+            <span role="status">{refreshing ? 'Actualizando precios' : mercadoAbierto ? 'Mercado abierto' : 'Mercado cerrado'}</span>
           </div>
           <LogoutButton />
         </div>
         <p className="font-mono text-[13px] tracking-[0.15em] uppercase text-[#5B8A8A] mt-1.5">Posición consolidada por sectores</p>
       </div>
 
-      <div className="u-grid relative z-10">
+      {loadError && <p role="alert" className="text-red-300 text-sm mb-4">{loadError}</p>}
+
+      <div ref={gridRef} className={hasValuation ? 'u-grid relative z-10' : 'hidden'}>
 
         {/* LEFT: Detail */}
         <div className="u-detail">

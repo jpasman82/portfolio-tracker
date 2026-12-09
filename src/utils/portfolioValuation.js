@@ -19,10 +19,10 @@ export function getPortfolioSnapshotDate(date = new Date()) {
 let refreshInFlight = null;
 
 // Read fresh quantities in a transaction; quote refreshes only change prices and FX.
-export async function refreshBrokerPrices({ force = false } = {}) {
+export async function refreshBrokerPrices({ force = false, positionsSnapshot } = {}) {
   if (refreshInFlight) return refreshInFlight;
   refreshInFlight = (async () => {
-    const snapshot = await getDocs(collection(db, 'brokerPositions'));
+    const snapshot = positionsSnapshot ?? await getDocs(collection(db, 'brokerPositions'));
     const now = Date.now();
     const minuteStart = Math.floor(now / 60000) * 60000;
     const alreadyFresh = snapshot.docs.length > 0 && snapshot.docs.every(document => {
@@ -83,10 +83,20 @@ export async function refreshBrokerPrices({ force = false } = {}) {
   }
 }
 
-export async function fetchPortfolioValuation({ refreshPrices = esMercadoAbierto() } = {}) {
-  if (refreshPrices) await refreshBrokerPrices();
-  const snapshot = await getDocs(collection(db, 'brokerPositions'));
+function valuePositions(snapshot) {
   return buildPortfolioValuation(snapshot.docs.map(document => ({ id: document.id, data: document.data() })), {
     mepRate: getMepRate(), cableRate: getCclRate(), priceMeta: getPriceMeta(),
   });
+}
+
+export async function fetchPortfolioValuation({ refreshPrices = esMercadoAbierto(), onStoredValuation } = {}) {
+  const positions = collection(db, 'brokerPositions');
+  if (refreshPrices && onStoredValuation) {
+    const positionsSnapshot = await getDocs(positions);
+    onStoredValuation(valuePositions(positionsSnapshot));
+    await refreshBrokerPrices({ positionsSnapshot });
+  } else if (refreshPrices) {
+    await refreshBrokerPrices();
+  }
+  return valuePositions(await getDocs(positions));
 }

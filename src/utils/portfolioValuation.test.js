@@ -32,6 +32,20 @@ describe('common portfolio data flow',()=>{
   expect(mocks.updates.find(row=>row.id==='jpm').payload).toMatchObject({missingPrices:['BIOX'],priceRefreshStatus:'PARTIAL'});
   expect(valuation.missingPrices).toEqual(['BIOX']);
  });
+ it('publishes the saved valuation before quotes without adding a Firestore read', async () => {
+  const quotes = Promise.withResolvers();
+  const stored = Promise.withResolvers();
+  mocks.fetchPrices.mockReturnValueOnce(quotes.promise);
+
+  const refreshed = fetchPortfolioValuation({ refreshPrices: true, onStoredValuation: stored.resolve });
+  expect((await stored.promise).totals.netUsd).toBeCloseTo(52.6, 8);
+  expect(mocks.getDocs).toHaveBeenCalledTimes(1);
+  expect(mocks.runTransaction).not.toHaveBeenCalled();
+
+  quotes.resolve({ NU: 6000 });
+  expect((await refreshed).totals.netUsd).toBeCloseTo(32.6, 8);
+  expect(mocks.getDocs).toHaveBeenCalledTimes(2);
+ });
  it('saves available quotes while preserving and reporting every missing ticker',async()=>{
   mocks.data[0].data.assets.push({ticker:'CO26',quantity:100,price:5089});
   await refreshBrokerPrices();
