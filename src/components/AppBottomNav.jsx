@@ -1,4 +1,4 @@
-import { NavLink } from 'react-router-dom';
+import { NavLink, useLocation } from 'react-router-dom';
 import './AppBottomNav.css';
 
 const NAV_ITEMS = Object.freeze([
@@ -41,15 +41,19 @@ function NavIcon({ id }) {
   return <svg {...common}><rect x="18" y="3" width="4" height="18" /><rect x="10" y="8" width="4" height="13" /><rect x="2" y="13" width="4" height="8" /></svg>;
 }
 
-export default function AppBottomNav({ hidden = false }) {
+export default function AppBottomNav() {
+  const { pathname } = useLocation();
+  const parent = {
+    broker: '/', evolucion: '/', evento: '/rotaciones', yahoo: '/maximos',
+  }[pathname.split('/')[1]];
   return (
-    <nav className={`app-bottom-nav${hidden ? ' is-hidden' : ''}`} aria-label="Navegación principal">
+    <nav className="app-bottom-nav" aria-label="Navegación principal">
       {NAV_ITEMS.map((item) => (
         <NavLink
           key={item.id}
           to={item.to}
           end={item.end}
-          className={({ isActive }) => `app-bottom-nav__item${isActive ? ' is-active' : ''}`}
+          className={({ isActive }) => `app-bottom-nav__item${isActive || parent === item.to ? ' is-active' : ''}`}
         >
           <NavIcon id={item.id} />
           <span>{item.label}</span>

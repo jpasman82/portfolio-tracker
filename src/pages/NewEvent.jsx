@@ -102,7 +102,7 @@ export default function NewEvent() {
   };
 
   return (
-    <div style={{ padding: '24px 16px 40px', maxWidth: '500px', margin: 'auto', minHeight: '100vh', backgroundColor: '#080F12', color: '#F0FAFA', boxSizing: 'border-box' }}>
+    <div style={{ padding: '24px 16px calc(100px + env(safe-area-inset-bottom))', maxWidth: '500px', margin: 'auto', minHeight: '100vh', backgroundColor: '#080F12', color: '#F0FAFA', boxSizing: 'border-box' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
         <h2 style={{ fontSize: '20px', fontWeight: 800, margin: 0 }}>
           {isEditing ? 'Editar Rotación' : 'Nueva Rotación'}

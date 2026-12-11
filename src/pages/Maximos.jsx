@@ -1,14 +1,13 @@
+import { useNavigationState } from '../utils/navigationState';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { readBrokerPositions } from '../utils/brokerPositions';
-import AppBottomNav from '../components/AppBottomNav';
 import LogoutButton from '../components/LogoutButton';
 import { fetchAllPrices, getCclRate, getPreviousQuotes } from '../utils/priceService';
 import { fetchGoogleFinanceQuotes } from '../utils/googleFinanceService';
 import { preciosMaximosLocalesUSD } from '../utils/maximosData';
 import { assetDictionary } from '../utils/dictionary';
 import { esMercadoAbierto } from '../utils/marketHours';
-import { useHideBottomNavOnScroll } from '../utils/useHideBottomNavOnScroll';
 import { parseNum } from '../utils/numberFormat';
 import './Maximos.css';
 
@@ -45,11 +44,10 @@ const tradingViewUrl = (symbol, range) => {
 };
 
 export default function Maximos() {
-  const [target, setTarget] = useState('enero');
+  const [target, setTarget] = useNavigationState('target', 'enero');
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [mercadoAbierto, setMercadoAbierto] = useState(() => esMercadoAbierto());
-  const bottomNavHidden = useHideBottomNavOnScroll();
 
   const fmtUSD = (v, digits = 2) => {
     if (v === null || v === undefined || Number.isNaN(v)) return '-';
@@ -254,7 +252,6 @@ export default function Maximos() {
         ))}
       </div>
 
-      <AppBottomNav hidden={bottomNavHidden} />
     </div>
   );
 }

@@ -1,11 +1,9 @@
 ﻿import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import AppBottomNav from '../components/AppBottomNav';
 import LogoutButton from '../components/LogoutButton';
 import { fetchAllPrices, getMepRate, getCclRate, getPriceMeta, isBondTicker } from '../utils/priceService';
 import { fetchRiskCountry } from '../utils/riskCountryService';
 import { BROKERS, createEmptyBrokerData } from '../utils/brokers';
-import { useHideBottomNavOnScroll } from '../utils/useHideBottomNavOnScroll';
 import { fetchPortfolioSnapshots } from '../utils/portfolioSnapshots';
 import { fetchPortfolioValuation, refreshBrokerPrices } from '../utils/portfolioValuation';
 import {
@@ -72,7 +70,6 @@ export default function Home() {
   const [tickerTape, setTickerTape] = useState([]);
   const [portfolioSnapshots, setPortfolioSnapshots] = useState([]);
   const [mercadoAbierto, setMercadoAbierto] = useState(() => esMercadoAbierto());
-  const bottomNavHidden = useHideBottomNavOnScroll();
 
 
   const refreshSnapshotHistory = async () => {
@@ -542,7 +539,6 @@ export default function Home() {
         })}
       </div>
 
-      <AppBottomNav hidden={bottomNavHidden} />
     </div>
   );
 }

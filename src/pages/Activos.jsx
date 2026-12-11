@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { db } from '../firebase/config';
-import AppBottomNav from '../components/AppBottomNav';
 import LogoutButton from '../components/LogoutButton';
 import NewLoanForm from '../features/loans/NewLoanForm';
 import { createLoanRepository } from '../features/loans/loanRepository';
@@ -249,7 +248,6 @@ export default function Activos({ currentUser }) {
         />
       )}
 
-      <AppBottomNav />
     </div>
   );
 }

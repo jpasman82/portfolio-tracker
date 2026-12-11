@@ -1,10 +1,9 @@
+import { useNavigationState } from '../utils/navigationState';
 import EvolutionChart from '../components/EvolutionChart';
 import { fmtUSD, fmtARS, fmtPct, percentChange } from '../utils/historyValues';
 import { useEffect, useMemo, useState } from 'react';
-import AppBottomNav from '../components/AppBottomNav';
 import LogoutButton from '../components/LogoutButton';
 import { fetchPortfolioSnapshots, saveManualPortfolioSnapshot } from '../utils/portfolioSnapshots';
-import { useHideBottomNavOnScroll } from '../utils/useHideBottomNavOnScroll';
 import { parseNum } from '../utils/numberFormat';
 
 const KICKER = "font-mono text-[12px] tracking-[0.22em] uppercase text-teal-400 flex items-center gap-1.5";
@@ -69,13 +68,12 @@ export default function PortfolioHistory() {
   const [snapshots, setSnapshots] = useState([]);
   const [loading, setLoading] = useState(true);
   const [savingBaseline, setSavingBaseline] = useState(false);
-  const [currency, setCurrency] = useState('USD');
-  const [range, setRange] = useState('30D');
+  const [currency, setCurrency] = useNavigationState('currency', 'USD');
+  const [range, setRange] = useNavigationState('range', '30D');
   const [error, setError] = useState('');
   const [baselineDate, setBaselineDate] = useState(() => yesterdayKey());
   const [baselineUsd, setBaselineUsd] = useState('');
   const [baselineMep, setBaselineMep] = useState('');
-  const bottomNavHidden = useHideBottomNavOnScroll();
 
   const loadSnapshots = async () => {
     const rows = await fetchPortfolioSnapshots();
@@ -267,7 +265,6 @@ export default function PortfolioHistory() {
         )}
       </div>
 
-      <AppBottomNav hidden={bottomNavHidden} />
     </div>
   );
 }

@@ -13,14 +13,6 @@
   background: rgba(12, 21, 24, 0.98);
   box-sizing: border-box;
   box-shadow: 0 -12px 30px rgba(0, 0, 0, 0.22);
-  transition: transform 0.28s ease, opacity 0.28s ease;
-  will-change: transform;
-}
-
-.app-bottom-nav.is-hidden {
-  transform: translate(-50%, calc(100% + 8px));
-  opacity: 0;
-  pointer-events: none;
 }
 
 .app-bottom-nav__item {

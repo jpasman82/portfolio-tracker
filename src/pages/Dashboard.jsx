@@ -5,10 +5,8 @@ import { db } from '../firebase/config';
 import StrategyLedgerCard from '../features/strategies/StrategyLedgerCard';
 import { deleteLegacyStrategy } from '../features/strategies/strategyRepository';
 import { Link } from 'react-router-dom';
-import AppBottomNav from '../components/AppBottomNav';
 import LogoutButton from '../components/LogoutButton';
 import { fetchStrategyMarketPrices, previousStrategyMarket, strategyLivePrices } from '../features/strategies/strategyMarketPrices';
-import { useHideBottomNavOnScroll } from '../utils/useHideBottomNavOnScroll';
 import { parseNum } from '../utils/numberFormat';
 import { esDespuesDelCierre, esMercadoAbierto, fechaMercadoKey } from '../utils/marketHours';
 
@@ -67,7 +65,6 @@ export default function Dashboard() {
   const refreshingRef = useRef(false);
   const mountedRef = useRef(true);
   const postCloseRefreshDateRef = useRef('');
-  const bottomNavHidden = useHideBottomNavOnScroll();
 
   const refreshStrategies = async ({ initial = false, force = false } = {}) => {
     if (refreshingRef.current) return;
@@ -316,7 +313,6 @@ export default function Dashboard() {
         )}
       </div>
 
-      <AppBottomNav hidden={bottomNavHidden} />
     </div>
   );
 }

@@ -140,7 +140,7 @@ function BrokerPosition({ id }) {
   );
 
   return (
-    <div className="px-4 pt-6 max-w-[600px] mx-auto pb-32 font-[Space_Grotesk,system-ui,sans-serif] bg-[#080F12] min-h-screen relative overflow-hidden">
+    <div className="px-4 pt-6 max-w-[600px] mx-auto pb-[calc(160px+env(safe-area-inset-bottom))] font-[Space_Grotesk,system-ui,sans-serif] bg-[#080F12] min-h-screen relative overflow-hidden">
       <div className="pointer-events-none absolute top-[-150px] right-[-200px] w-[600px] h-[500px] rounded-full bg-teal-400/[0.04] blur-[100px]" />
 
       {/* Top nav */}
@@ -331,7 +331,7 @@ function BrokerPosition({ id }) {
         <button
           onClick={save}
           disabled={saving}
-          className="fixed bottom-6 left-1/2 -translate-x-1/2 w-[calc(100%-30px)] max-w-[570px] py-4 bg-teal-400 hover:bg-teal-300 text-[#080F12] rounded-xl font-bold font-mono text-[13px] uppercase tracking-[0.18em] shadow-[0_8px_24px_rgba(45,212,191,0.3)] z-[1000] transition-colors disabled:opacity-60"
+          className="fixed bottom-[calc(84px+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 w-[calc(100%-30px)] max-w-[570px] py-4 bg-teal-400 hover:bg-teal-300 text-[#080F12] rounded-xl font-bold font-mono text-[13px] uppercase tracking-[0.18em] shadow-[0_8px_24px_rgba(45,212,191,0.3)] z-[1000] transition-colors disabled:opacity-60"
         >
           {saving ? 'Guardando...' : 'Confirmar Cambios'}
         </button>
