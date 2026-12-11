@@ -8,7 +8,7 @@ const fakeFirestore = vi.hoisted(() => ({
   failManualReads: false,
 }));
 
-vi.mock('../firebase/config', () => ({ db: Object.freeze({ path: '' }) }));
+vi.mock('../firebase/config', () => ({ db: Object.freeze({ path: '' }), auth: { get currentUser() { return fakeFirestore.user; } } }));
 vi.mock('firebase/firestore', () => {
   const reference = (path) => ({ path, id: path.split('/').at(-1) });
   const childPath = (parent, segments) => [parent?.path, ...segments].filter(Boolean).join('/');
@@ -38,6 +38,7 @@ vi.mock('firebase/firestore', () => {
 import { fetchPortfolioSnapshots, saveManualPortfolioSnapshot } from './portfolioSnapshots';
 
 beforeEach(() => {
+  fakeFirestore.user = {};
   fakeFirestore.documents.clear();
   fakeFirestore.writes = [];
   fakeFirestore.failManualReads = false;
@@ -88,4 +89,11 @@ describe('portfolio history writer isolation', () => {
     expect(sources.join('\n')).not.toContain('saveDailyPortfolioSnapshot');
     expect(sources[0]).not.toMatch(/setDoc\(doc\(db,\s*SNAPSHOT_COLLECTION/);
   });
+});
+
+it('shares history between views and refreshes immediately after a manual save', async () => {
+  const first = await fetchPortfolioSnapshots();
+  expect(await fetchPortfolioSnapshots()).toBe(first);
+  await saveManualPortfolioSnapshot({ date: '2026-09-15', netUsd: 100 });
+  expect(await fetchPortfolioSnapshots()).toMatchObject([{ date: '2026-09-15', totals: { netUsd: 100 } }]);
 });

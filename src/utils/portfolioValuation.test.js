@@ -1,12 +1,15 @@
+import { readBrokerPositions, invalidateBrokerPositions } from './brokerPositions';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ getDocs:vi.fn(), runTransaction:vi.fn(), fetchPrices:vi.fn(), livePrice:vi.fn(), data:[], updates:[], mep:2000 }));
 vi.mock('firebase/firestore',()=>({collection:vi.fn(()=> 'brokerPositions'),getDocs:mocks.getDocs,runTransaction:mocks.runTransaction}));
-vi.mock('../firebase/config',()=>({db:{}}));
-vi.mock('./priceService',()=>({fetchAllPrices:mocks.fetchPrices,getQuoteStatus:()=>({failed:mocks.failed,updatedAt:mocks.updatedAt}),getBrokerLivePrice:mocks.livePrice,getCclRate:()=>2100,getMepRate:()=>mocks.mep,getPriceMeta:()=>({}),isBondTicker:()=>false}));
+vi.mock('../firebase/config',()=>({db:{},auth:{get currentUser() { return mocks.user; }}}));
+vi.mock('./priceService',()=>({fetchAllPrices:mocks.fetchPrices,getQuoteStatus:()=>({failed:mocks.failed,updatedAt:mocks.updatedAt}),getBrokerLivePrice:mocks.livePrice,getCclRate:()=>2100,getMepRate:()=>mocks.mep,getPriceMeta:()=>mocks.meta,isBondTicker:()=>false}));
 import { fetchPortfolioValuation, refreshBrokerPrices } from './portfolioValuation.js';
 const document = row => ({id:row.id,ref:{id:row.id},data:()=>row.data,exists:()=>true});
 beforeEach(()=>{
  vi.clearAllMocks();
+ mocks.user = {};
+ mocks.meta = {};
  mocks.data=[{id:'balanz',data:{usdRate:1000,debt:4,assets:[{ticker:'NU',quantity:10,price:5000,note:'manual'}],lastUpdated:'old'}},{id:'jpm',data:{usdRate:1,debt:3,assets:[{ticker:'BIOX',quantity:20,price:0.48}]}}];
  mocks.mep=2000;
  mocks.failed=false;
@@ -120,4 +123,54 @@ it('does not overwrite an edit with an older cached batch', async () => {
   await refreshBrokerPrices();
   expect(mocks.updates.map(row => row.id)).toEqual(['jpm']);
   expect(mocks.updates[0].payload.lastUpdated).toBe(new Date(mocks.updatedAt).toISOString());
+});
+
+it('shares one positions read across the four views and revalues when quotes change', async () => {
+  const [brokers, portfolio] = await Promise.all([
+    fetchPortfolioValuation({ refreshPrices: false }),
+    fetchPortfolioValuation({ refreshPrices: false }),
+    readBrokerPositions(),
+    readBrokerPositions(),
+  ]);
+  expect(portfolio).toBe(brokers);
+  mocks.meta = { NU: { changePercent: 3 } };
+  const next = await fetchPortfolioValuation({ refreshPrices: false });
+  expect(next.brokers[0].assets[0].changePercent).toBe(3);
+  expect(mocks.getDocs).toHaveBeenCalledTimes(1);
+});
+
+it('discards a late read from before an edit and shares the new read', async () => {
+  const slow = Promise.withResolvers();
+  mocks.getDocs.mockReturnValueOnce(slow.promise);
+  const pending = readBrokerPositions();
+  invalidateBrokerPositions();
+  const saved = await readBrokerPositions();
+  slow.resolve({ docs: [] });
+  expect(await pending).toBe(saved);
+  expect(mocks.getDocs).toHaveBeenCalledTimes(2);
+});
+
+it('discards data when the account changes during a read', async () => {
+  const pending = readBrokerPositions();
+  mocks.user = {};
+  await expect(pending).rejects.toThrow('Cambió la sesión');
+  await readBrokerPositions();
+  expect(mocks.getDocs).toHaveBeenCalledTimes(2);
+});
+
+it('retries after failure and expires positions after 30 seconds', async () => {
+  vi.useFakeTimers();
+  try {
+    mocks.getDocs.mockRejectedValueOnce(new Error('offline'));
+    await expect(readBrokerPositions()).rejects.toThrow('offline');
+    await readBrokerPositions();
+    vi.advanceTimersByTime(29_999);
+    await readBrokerPositions();
+    expect(mocks.getDocs).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(1);
+    await readBrokerPositions();
+    expect(mocks.getDocs).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.useRealTimers();
+  }
 });

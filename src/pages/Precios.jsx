@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { collection, getDocs } from 'firebase/firestore';
-import { db } from '../firebase/config';
+import { readBrokerPositions } from '../utils/brokerPositions';
 import AppBottomNav from '../components/AppBottomNav';
 import LogoutButton from '../components/LogoutButton';
 import { fetchAllPrices, getPriceRows, getMepRate } from '../utils/priceService';
@@ -22,7 +21,7 @@ export default function Precios() {
       try {
         setError('');
         const quotes = fetchAllPrices();
-        const positionsSnap = await getDocs(collection(db, 'brokerPositions'));
+        const positionsSnap = await readBrokerPositions();
         const tickers = new Set();
         positionsSnap.forEach((document) => {
           (document.data().assets || []).forEach((asset) => {

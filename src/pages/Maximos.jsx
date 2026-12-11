@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { collection, getDocs } from 'firebase/firestore';
-import { db } from '../firebase/config';
+import { readBrokerPositions } from '../utils/brokerPositions';
 import AppBottomNav from '../components/AppBottomNav';
 import LogoutButton from '../components/LogoutButton';
 import { fetchAllPrices, getCclRate, getPreviousQuotes } from '../utils/priceService';
@@ -80,7 +79,7 @@ export default function Maximos() {
           }));
         const [googleFinancePrices, positionsSnap] = await Promise.all([
           fetchGoogleFinanceQuotes(googleFinanceItems),
-          getDocs(collection(db, 'brokerPositions')),
+          readBrokerPositions(),
         ]);
         const maxTickers = new Set(preciosMaximosLocalesUSD.map((item) => item.ticker));
         const holdingsByTicker = {};

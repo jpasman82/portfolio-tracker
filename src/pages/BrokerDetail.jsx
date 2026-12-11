@@ -1,6 +1,7 @@
-﻿import { useState, useEffect } from 'react';
+﻿import { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { invalidateBrokerPositions } from '../utils/brokerPositions';
 import { db } from '../firebase/config';
 import { fetchAllPrices, isBondTicker, getMepRate, getCclRate, getBrokerLivePrice } from '../utils/priceService';
 import { esMercadoAbierto } from '../utils/marketHours';
@@ -22,10 +23,16 @@ const compareAssetsByTicker = (a, b) => {
 
 export default function BrokerDetail() {
   const { id } = useParams();
+  return <BrokerPosition key={id} id={id} />;
+}
+
+function BrokerPosition({ id }) {
   const navigate = useNavigate();
   const [assets, setAssets] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [saving, setSaving] = useState(false);
+  const editStarted = useRef(false);
   const [isEditing, setIsEditing] = useState(false);
   const [usdRate, setUsdRate] = useState('');
   const [debt, setDebt] = useState('');
@@ -37,11 +44,17 @@ export default function BrokerDetail() {
   const fmtUSD = (v) => 'USD ' + parseNum(v).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
   useEffect(() => {
-    const fetchData = async (livePrices = {}, liveMepRate = null) => {
+    let active = true;
+    const fetchData = async () => {
       try {
-        const docSnap = await getDoc(doc(db, "brokerPositions", id));
-        if (docSnap.exists()) {
-          const data = docSnap.data();
+        const quotes = esMercadoAbierto() ? fetchAllPrices().catch(error => {
+          console.warn('[BrokerDetail] Cotizaciones no disponibles:', error);
+          return {};
+        }) : {};
+        const docSnap = await getDoc(doc(db, 'brokerPositions', id));
+        if (!active || !docSnap.exists()) return;
+        const data = docSnap.data();
+        const displayPosition = (livePrices, liveMepRate) => {
           const formattedAssets = (data.assets || []).map(a => ({
             ticker: a.ticker,
             quantity: a.quantity?.toString().replace('.', ',') || '',
@@ -54,19 +67,21 @@ export default function BrokerDetail() {
           })).sort(compareAssetsByTicker);
           setAssets(formattedAssets);
           if (!isUSD) setUsdRate(formatDecimals(liveMepRate || data.usdRate || 0));
-          if (data.debt) setDebt(formatDecimals(data.debt));
-        }
-      } catch (error) { console.error('[BrokerDetail] No se pudo cargar la posición:', error); }
-      finally { setLoading(false); }
-    };
-    const init = async () => {
-      let livePrices = {};
-      if (esMercadoAbierto()) {
-        try { livePrices = await fetchAllPrices(); } catch (error) { console.warn('[BrokerDetail] Cotizaciones no disponibles:', error); }
+          setDebt(data.debt ? formatDecimals(data.debt) : '');
+        };
+        displayPosition({}, null);
+        setLoading(false);
+        const livePrices = await quotes;
+        if (active && !editStarted.current) displayPosition(livePrices, getMepRate());
+      } catch (error) {
+        if (active) setLoadError(true);
+        console.error('[BrokerDetail] No se pudo cargar la posición:', error);
+      } finally {
+        if (active) setLoading(false);
       }
-      fetchData(livePrices, getMepRate());
     };
-    init();
+    fetchData();
+    return () => { active = false; };
   }, [id, isUSD]);
 
   const handleAddAsset = () => setAssets([...assets, { ticker: '', quantity: '', price: '', isBond: false }]);
@@ -87,6 +102,7 @@ export default function BrokerDetail() {
         debt: parseNum(debt),
         lastUpdated: new Date().toISOString()
       });
+      invalidateBrokerPositions();
       setAssets([...assets].sort(compareAssetsByTicker));
       setIsEditing(false);
     } catch (error) { window.alert(error.message || 'No se pudo guardar la posición.'); }
@@ -110,6 +126,13 @@ export default function BrokerDetail() {
     .map((asset, index) => ({ asset, index }))
     .sort(({ asset: assetA }, { asset: assetB }) => compareAssetsByTicker(assetA, assetB));
 
+  if (loadError) return (
+    <div className="p-6 text-center text-[#F0FAFA]">
+      <p role="alert">No se pudo cargar la posición.</p>
+      <button type="button" className="mt-4 text-teal-300" onClick={() => navigate('/')}>Volver a Brokers</button>
+    </div>
+  );
+
   if (loading) return (
     <div className="flex justify-center items-center min-h-screen bg-[#080F12]">
       <div className="w-10 h-10 border-2 border-[#1e3040] border-t-teal-400 rounded-full animate-spin" />
@@ -132,7 +155,10 @@ export default function BrokerDetail() {
           Volver
         </button>
         <button
-          onClick={() => setIsEditing(!isEditing)}
+          onClick={() => {
+            editStarted.current = true;
+            setIsEditing(!isEditing);
+          }}
           className={`font-mono text-[11px] uppercase tracking-[0.12em] px-3 py-1.5 rounded-lg transition-colors border ${
             isEditing
               ? 'bg-[#0C1518] border-teal-400/30 text-[#A8C8C8]'
