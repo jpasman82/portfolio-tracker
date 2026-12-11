@@ -21,6 +21,7 @@ export default function Precios() {
     const loadPrices = async () => {
       try {
         setError('');
+        const quotes = fetchAllPrices();
         const positionsSnap = await getDocs(collection(db, 'brokerPositions'));
         const tickers = new Set();
         positionsSnap.forEach((document) => {
@@ -30,8 +31,12 @@ export default function Precios() {
           });
         });
 
-        await fetchAllPrices();
         setPortfolioTickers(tickers);
+        if (getPriceRows().length) {
+          setRows(getPriceRows());
+          setLoading(false);
+        }
+        await quotes;
         setRows(getPriceRows());
       } catch {
         setError('No se pudieron cargar los precios.');

@@ -2,13 +2,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ getDocs:vi.fn(), runTransaction:vi.fn(), fetchPrices:vi.fn(), livePrice:vi.fn(), data:[], updates:[], mep:2000 }));
 vi.mock('firebase/firestore',()=>({collection:vi.fn(()=> 'brokerPositions'),getDocs:mocks.getDocs,runTransaction:mocks.runTransaction}));
 vi.mock('../firebase/config',()=>({db:{}}));
-vi.mock('./priceService',()=>({fetchAllPrices:mocks.fetchPrices,getBrokerLivePrice:mocks.livePrice,getCclRate:()=>2100,getMepRate:()=>mocks.mep,getPriceMeta:()=>({}),isBondTicker:()=>false}));
+vi.mock('./priceService',()=>({fetchAllPrices:mocks.fetchPrices,getQuoteStatus:()=>({failed:mocks.failed,updatedAt:mocks.updatedAt}),getBrokerLivePrice:mocks.livePrice,getCclRate:()=>2100,getMepRate:()=>mocks.mep,getPriceMeta:()=>({}),isBondTicker:()=>false}));
 import { fetchPortfolioValuation, refreshBrokerPrices } from './portfolioValuation.js';
 const document = row => ({id:row.id,ref:{id:row.id},data:()=>row.data,exists:()=>true});
 beforeEach(()=>{
  vi.clearAllMocks();
  mocks.data=[{id:'balanz',data:{usdRate:1000,debt:4,assets:[{ticker:'NU',quantity:10,price:5000,note:'manual'}],lastUpdated:'old'}},{id:'jpm',data:{usdRate:1,debt:3,assets:[{ticker:'BIOX',quantity:20,price:0.48}]}}];
  mocks.mep=2000;
+ mocks.failed=false;
+ mocks.updatedAt=null;
  mocks.updates=[];
  mocks.getDocs.mockImplementation(async()=>({docs:mocks.data.map(document)}));
  mocks.fetchPrices.mockResolvedValue({NU:6000});
@@ -98,10 +100,24 @@ describe('common portfolio data flow',()=>{
   expect(valuation.totals.netUsd).toBeCloseTo(52.6,8);
   expect(mocks.runTransaction).not.toHaveBeenCalled();
  });
+ it('never stamps an older batch as fresh when BYMA fails', async () => {
+  mocks.failed = true;
+  expect(await refreshBrokerPrices({ force: true })).toBe(false);
+  expect(mocks.fetchPrices).toHaveBeenCalledWith({ force: true });
+  expect(mocks.runTransaction).not.toHaveBeenCalled();
+ });
  it('clears a failed refresh so the next refresh can retry',async()=>{
   mocks.fetchPrices.mockRejectedValueOnce(new Error('network'));
   await expect(refreshBrokerPrices()).rejects.toThrow('network');
   await expect(refreshBrokerPrices()).resolves.toBe(true);
   expect(mocks.fetchPrices).toHaveBeenCalledTimes(2);
  });
+});
+
+it('does not overwrite an edit with an older cached batch', async () => {
+  mocks.updatedAt = Date.now() - 30_000;
+  mocks.data[0].data.lastUpdated = new Date().toISOString();
+  await refreshBrokerPrices();
+  expect(mocks.updates.map(row => row.id)).toEqual(['jpm']);
+  expect(mocks.updates[0].payload.lastUpdated).toBe(new Date(mocks.updatedAt).toISOString());
 });

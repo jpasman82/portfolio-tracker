@@ -7,7 +7,7 @@ import { deleteLegacyStrategy } from '../features/strategies/strategyRepository'
 import { Link } from 'react-router-dom';
 import AppBottomNav from '../components/AppBottomNav';
 import LogoutButton from '../components/LogoutButton';
-import { fetchStrategyMarketPrices, strategyLivePrices } from '../features/strategies/strategyMarketPrices';
+import { fetchStrategyMarketPrices, previousStrategyMarket, strategyLivePrices } from '../features/strategies/strategyMarketPrices';
 import { useHideBottomNavOnScroll } from '../utils/useHideBottomNavOnScroll';
 import { parseNum } from '../utils/numberFormat';
 import { esDespuesDelCierre, esMercadoAbierto, fechaMercadoKey } from '../utils/marketHours';
@@ -19,14 +19,20 @@ const msHastaProximoMinuto = (date = new Date()) => {
   return transcurrido === 0 ? MS_POR_MINUTO : MS_POR_MINUTO - transcurrido;
 };
 
-async function loadStrategyEvents(onStoredEvents) {
-  const marketRequest = fetchStrategyMarketPrices();
+async function loadStrategyEvents(onStoredEvents, force) {
+  const marketRequest = fetchStrategyMarketPrices({ force });
   const querySnapshot = await getDocs(collection(db, 'rotations'));
   const rotations = querySnapshot.docs.map(document => ({ id: document.id, ...document.data() }));
   rotations.sort((a, b) => a.isClosed === b.isClosed
     ? new Date(b.tradeDate) - new Date(a.tradeDate) : a.isClosed ? 1 : -1);
-  onStoredEvents?.(rotations);
-  const market = await marketRequest;
+  if (onStoredEvents) {
+    const previous = previousStrategyMarket();
+    onStoredEvents(previous ? valueStrategies(rotations, previous) : rotations, !previous);
+  }
+  return valueStrategies(rotations, await marketRequest);
+}
+
+function valueStrategies(rotations, market) {
 
   return rotations.map(rotation => {
     if (rotation.isClosed) return rotation;
@@ -63,18 +69,18 @@ export default function Dashboard() {
   const postCloseRefreshDateRef = useRef('');
   const bottomNavHidden = useHideBottomNavOnScroll();
 
-  const refreshStrategies = async ({ initial = false } = {}) => {
+  const refreshStrategies = async ({ initial = false, force = false } = {}) => {
     if (refreshingRef.current) return;
     refreshingRef.current = true;
     setRefreshing(true);
     setLoadError('');
     try {
-      const data = await loadStrategyEvents(initial ? (storedEvents) => {
+      const data = await loadStrategyEvents(initial ? (storedEvents, waiting) => {
         if (!mountedRef.current) return;
         setEvents(storedEvents);
-        setWaitingForFirstQuotes(true);
+        setWaitingForFirstQuotes(waiting);
         setLoading(false);
-      } : undefined);
+      } : undefined, force);
       if (mountedRef.current) {
         if (initial) {
           const byId = new Map(data.map(event => [event.id, event]));
@@ -173,7 +179,7 @@ export default function Dashboard() {
           <div className="flex gap-2">
             <button
               type="button"
-              onClick={refreshStrategies}
+              onClick={() => refreshStrategies({ force: true })}
               disabled={refreshing}
               aria-label={refreshing ? 'Actualizando estrategias' : 'Actualizar precios de estrategias'}
               title={refreshing ? 'Actualizando estrategias' : `Actualizar precios${mercadoAbierto ? ' · automático cada minuto' : ' · mercado cerrado'}`}

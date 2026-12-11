@@ -86,9 +86,9 @@ export default function Home() {
     }
   };
 
-  const fetchBalances = async () => {
+  const fetchBalances = async ({ loadFx = true } = {}) => {
     try {
-      if (!getMepRate() || !getCclRate()) {
+      if (loadFx && (!getMepRate() || !getCclRate())) {
         try {
           await fetchAllPrices();
         } catch (err) {
@@ -168,9 +168,9 @@ export default function Home() {
 
     if (!silencioso) setUpdatingPrices(true);
     try {
-      await refreshBrokerPrices({ force: !silencioso });
-      await fetchBalances();
-      return true;
+      const updated = await refreshBrokerPrices({ force: !silencioso });
+      await fetchBalances({ loadFx: false });
+      return updated;
     } catch (error) {
       if (!silencioso) alert(`Error al actualizar: ${error.message}`);
       else console.error('[auto-refresh] Error:', error.message);

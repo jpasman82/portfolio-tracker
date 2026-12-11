@@ -3,10 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ bymaGet: vi.fn() }));
 
 vi.mock('./bymaService', () => ({ bymaGet: mocks.bymaGet }));
-vi.mock('./marketHours', () => ({ esMercadoAbierto: () => true }));
 
-import { fetchAllPrices, getBrokerLivePrice, getPriceMeta, getPriceRows } from './priceService.js';
-import { fetchStrategyMarketPrices, strategyLivePrices } from '../features/strategies/strategyMarketPrices.js';
+
+let fetchAllPrices, getBrokerLivePrice, getPriceMeta, getPriceRows, getQuoteStatus;
+let fetchStrategyMarketPrices, strategyLivePrices;
 
 const quote = (symbol, trade, previous_close = trade) => ({ symbol, trade, previous_close });
 const settlePrices = async () => {
@@ -15,8 +15,12 @@ const settlePrices = async () => {
   return result;
 };
 
-beforeEach(() => {
+beforeEach(async () => {
+  vi.resetModules();
+  ({ fetchAllPrices, getBrokerLivePrice, getPriceMeta, getPriceRows, getQuoteStatus } = await import('./priceService.js'));
+  ({ fetchStrategyMarketPrices, strategyLivePrices } = await import('../features/strategies/strategyMarketPrices.js'));
   vi.useFakeTimers();
+  vi.setSystemTime(new Date(2026, 11, 11, 12, 0));
   vi.clearAllMocks();
   vi.stubGlobal('fetch', vi.fn());
   mocks.bymaGet.mockImplementation(async (endpoint) => {
@@ -139,4 +143,53 @@ it('comparte una consulta entre pantallas y reintenta el grupo que recibió 429'
   await expect(pending).resolves.toMatchObject({ GGAL: 110 });
   expect(mocks.bymaGet).toHaveBeenCalledTimes(9);
   expect(mocks.bymaGet.mock.calls.slice(0, 6).every(([endpoint]) => endpoint.includes('settlPeriod=0002'))).toBe(true);
+});
+
+it('reuses a completed batch across screens, expires after one minute and honors force', async () => {
+  await settlePrices();
+  vi.advanceTimersByTime(59_999);
+  await fetchStrategyMarketPrices();
+  expect(mocks.bymaGet).toHaveBeenCalledTimes(8);
+  vi.advanceTimersByTime(1);
+  await settlePrices();
+  expect(mocks.bymaGet).toHaveBeenCalledTimes(16);
+  const manual = fetchAllPrices({ force: true });
+  await vi.runAllTimersAsync();
+  await manual;
+  expect(mocks.bymaGet).toHaveBeenCalledTimes(24);
+});
+
+it('refreshes at the close and reuses that batch later in the evening', async () => {
+  vi.setSystemTime(new Date(2026, 11, 11, 16, 59, 45));
+  await settlePrices();
+  vi.setSystemTime(new Date(2026, 11, 11, 17, 0));
+  await settlePrices();
+  vi.advanceTimersByTime(3_600_000);
+  await settlePrices();
+  expect(mocks.bymaGet).toHaveBeenCalledTimes(16);
+});
+
+it('keeps the original prices and timestamp after a total failure and allows retry', async () => {
+  const original = await settlePrices();
+  const updatedAt = getQuoteStatus().updatedAt;
+  vi.advanceTimersByTime(60_000);
+  const provider = mocks.bymaGet.getMockImplementation();
+  mocks.bymaGet.mockRejectedValue(new Error('offline'));
+  expect(await settlePrices()).toBe(original);
+  expect(getQuoteStatus()).toMatchObject({ failed: true, updatedAt });
+  mocks.bymaGet.mockImplementation(provider);
+  await settlePrices();
+  expect(getQuoteStatus().failed).toBe(false);
+  expect(getQuoteStatus().updatedAt).toBeGreaterThan(updatedAt);
+});
+
+it('marks incomplete responses and retries them after a minute even after close', async () => {
+  vi.setSystemTime(new Date(2026, 11, 11, 18, 0));
+  mocks.bymaGet.mockRejectedValueOnce(new Error('offline'));
+  await settlePrices();
+  expect(getQuoteStatus()).toMatchObject({ failed: false, partial: true });
+  vi.advanceTimersByTime(60_000);
+  await settlePrices();
+  expect(mocks.bymaGet).toHaveBeenCalledTimes(16);
+  expect(getQuoteStatus().partial).toBe(false);
 });

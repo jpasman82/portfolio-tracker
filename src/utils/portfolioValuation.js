@@ -1,7 +1,7 @@
 import { collection, getDocs, runTransaction } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import { parseNum } from './numberFormat';
-import { fetchAllPrices, getBrokerLivePrice, getCclRate, getMepRate, getPriceMeta, isBondTicker } from './priceService';
+import { fetchAllPrices, getBrokerLivePrice, getCclRate, getQuoteStatus, getMepRate, getPriceMeta, isBondTicker } from './priceService';
 import { isUsdBroker } from './brokers';
 import { esMercadoAbierto } from './marketHours';
 import { buildPortfolioValuation } from './portfolioValuationCore';
@@ -34,16 +34,20 @@ export async function refreshBrokerPrices({ force = false, positionsSnapshot } =
       if (!getMepRate()) await fetchAllPrices();
       return true;
     }
-    const priceMap = await fetchAllPrices();
+    const priceMap = await fetchAllPrices({ force });
+    const status = getQuoteStatus();
+    if (status.failed) return false;
     const mepRate = getMepRate();
     const hasMarketData = Object.keys(priceMap).length > 0 || mepRate !== null;
     if (!hasMarketData) return false;
-    const nowIso = new Date().toISOString();
+    const nowIso = new Date(status.updatedAt ?? Date.now()).toISOString();
     await runTransaction(db, async transaction => {
       const current = await Promise.all(snapshot.docs.map(document => transaction.get(document.ref)));
       for (const document of current) {
         if (!document.exists()) continue;
         const data = document.data();
+        // A manual edit may be newer than a batch reused during navigation.
+        if (status.updatedAt && Date.parse(data.lastUpdated) >= status.updatedAt) continue;
         const isUSD = isUsdBroker(document.id);
         let changed = false;
         const missingPrices = [];
