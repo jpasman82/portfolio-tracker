@@ -1,7 +1,8 @@
-import { collection, getDocs, runTransaction } from 'firebase/firestore';
-import { db } from '../firebase/config';
+import { readBrokerPositions, invalidateBrokerPositions } from './brokerPositions';
+import { runTransaction } from 'firebase/firestore';
+import { auth, db } from '../firebase/config';
 import { parseNum } from './numberFormat';
-import { fetchAllPrices, getBrokerLivePrice, getCclRate, getMepRate, getPriceMeta, isBondTicker } from './priceService';
+import { fetchAllPrices, getBrokerLivePrice, getCclRate, getQuoteStatus, getMepRate, getPriceMeta, isBondTicker } from './priceService';
 import { isUsdBroker } from './brokers';
 import { esMercadoAbierto } from './marketHours';
 import { buildPortfolioValuation } from './portfolioValuationCore';
@@ -16,13 +17,15 @@ export function getPortfolioSnapshotDate(date = new Date()) {
   return `${year}-${month}-${day}`;
 }
 
-let refreshInFlight = null;
+const refreshes = new WeakMap();
 
 // Read fresh quantities in a transaction; quote refreshes only change prices and FX.
 export async function refreshBrokerPrices({ force = false, positionsSnapshot } = {}) {
-  if (refreshInFlight) return refreshInFlight;
-  refreshInFlight = (async () => {
-    const snapshot = positionsSnapshot ?? await getDocs(collection(db, 'brokerPositions'));
+  const user = auth.currentUser;
+  if (!user) throw new Error('La sesión finalizó.');
+  if (refreshes.has(user)) return refreshes.get(user);
+  const refreshInFlight = (async () => {
+    const snapshot = positionsSnapshot ?? await readBrokerPositions({ force });
     const now = Date.now();
     const minuteStart = Math.floor(now / 60000) * 60000;
     const alreadyFresh = snapshot.docs.length > 0 && snapshot.docs.every(document => {
@@ -34,16 +37,21 @@ export async function refreshBrokerPrices({ force = false, positionsSnapshot } =
       if (!getMepRate()) await fetchAllPrices();
       return true;
     }
-    const priceMap = await fetchAllPrices();
+    const priceMap = await fetchAllPrices({ force });
+    const status = getQuoteStatus();
+    if (status.failed) return false;
     const mepRate = getMepRate();
     const hasMarketData = Object.keys(priceMap).length > 0 || mepRate !== null;
     if (!hasMarketData) return false;
-    const nowIso = new Date().toISOString();
+    const nowIso = new Date(status.updatedAt ?? Date.now()).toISOString();
     await runTransaction(db, async transaction => {
+      if (auth.currentUser !== user) throw new Error('Cambió la sesión.');
       const current = await Promise.all(snapshot.docs.map(document => transaction.get(document.ref)));
       for (const document of current) {
         if (!document.exists()) continue;
         const data = document.data();
+        // A manual edit may be newer than a batch reused during navigation.
+        if (status.updatedAt && Date.parse(data.lastUpdated) >= status.updatedAt) continue;
         const isUSD = isUsdBroker(document.id);
         let changed = false;
         const missingPrices = [];
@@ -74,29 +82,43 @@ export async function refreshBrokerPrices({ force = false, positionsSnapshot } =
         transaction.update(document.ref, payload);
       }
     });
+    invalidateBrokerPositions();
     return true;
   })();
+  refreshes.set(user, refreshInFlight);
   try {
     return await refreshInFlight;
   } finally {
-    refreshInFlight = null;
+    refreshes.delete(user);
   }
 }
 
+const valuations = new WeakMap();
+
 function valuePositions(snapshot) {
-  return buildPortfolioValuation(snapshot.docs.map(document => ({ id: document.id, data: document.data() })), {
-    mepRate: getMepRate(), cableRate: getCclRate(), priceMeta: getPriceMeta(),
+  const mepRate = getMepRate();
+  const cableRate = getCclRate();
+  const priceMeta = getPriceMeta();
+  const previous = valuations.get(snapshot);
+  if (previous && previous.priceMeta === priceMeta && previous.mepRate === mepRate && previous.cableRate === cableRate) {
+    return previous.valuation;
+  }
+  const valuation = buildPortfolioValuation(snapshot.docs.map(document => ({ id: document.id, data: document.data() })), {
+    mepRate, cableRate, priceMeta,
   });
+  valuations.set(snapshot, { valuation, mepRate, cableRate, priceMeta });
+  return valuation;
 }
 
 export async function fetchPortfolioValuation({ refreshPrices = esMercadoAbierto(), onStoredValuation } = {}) {
-  const positions = collection(db, 'brokerPositions');
+  const user = auth.currentUser;
   if (refreshPrices && onStoredValuation) {
-    const positionsSnapshot = await getDocs(positions);
+    const positionsSnapshot = await readBrokerPositions();
     onStoredValuation(valuePositions(positionsSnapshot));
     await refreshBrokerPrices({ positionsSnapshot });
   } else if (refreshPrices) {
     await refreshBrokerPrices();
   }
-  return valuePositions(await getDocs(positions));
+  if (auth.currentUser !== user) throw new Error('Cambió la sesión.');
+  return valuePositions(await readBrokerPositions());
 }

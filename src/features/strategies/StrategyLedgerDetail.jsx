@@ -84,11 +84,11 @@ export default function StrategyLedgerDetail({ strategyId }) {
     return () => { active = false; };
   }, [strategyId, applyData]);
 
-  async function refresh() {
+  async function refresh(force = false) {
     setRefreshing(true);
     setError('');
     try {
-      const [next, market] = await Promise.all([repository.load(strategyId), fetchStrategyMarketPrices()]);
+      const [next, market] = await Promise.all([repository.load(strategyId), fetchStrategyMarketPrices({ force })]);
       applyData(next, market);
     } catch (cause) { setError(cause.message); }
     finally { setRefreshing(false); }
@@ -138,7 +138,7 @@ export default function StrategyLedgerDetail({ strategyId }) {
     finally { setSaving(false); }
   }
 
-  if (!ledger) return <div className="max-w-[500px] mx-auto p-6 text-[#A8C8C8]">{error ? <><p role="alert">{error}</p><button type="button" onClick={refresh} className="mt-3 text-teal-300">Volver a intentar</button></> : 'Cargando estrategia...'}</div>;
+  if (!ledger) return <div className="max-w-[500px] mx-auto p-6 text-[#A8C8C8]">{error ? <><p role="alert">{error}</p><button type="button" onClick={() => refresh(true)} className="mt-3 text-teal-300">Volver a intentar</button></> : 'Cargando estrategia...'}</div>;
   const { strategy, balances, records } = ledger;
   const tone = value => value == null ? 'text-[#A8C8C8]' : new D(value).isNegative() ? 'text-red-300' : new D(value).isZero() ? 'text-[#A8C8C8]' : 'text-green-300';
   const direction = value => value == null ? '' : new D(value).isNegative() ? '↓' : new D(value).isZero() ? '→' : '↑';
@@ -147,7 +147,7 @@ export default function StrategyLedgerDetail({ strategyId }) {
     <main className="px-4 pt-6 max-w-[500px] mx-auto pb-32 font-[Space_Grotesk,system-ui,sans-serif] bg-[#080F12] min-h-screen text-[#A8C8C8]">
       <div className="flex justify-between mb-5 gap-3">
         <button type="button" onClick={() => navigate('/rotaciones')} className="text-sm text-teal-300">← Estrategias</button>
-        <button type="button" onClick={refresh} disabled={refreshing || saving} className="text-sm text-teal-300 disabled:opacity-50">{refreshing ? 'Actualizando...' : 'Actualizar'}</button>
+        <button type="button" onClick={() => refresh(true)} disabled={refreshing || saving} className="text-sm text-teal-300 disabled:opacity-50">{refreshing ? 'Actualizando...' : 'Actualizar'}</button>
       </div>
       <h1 className="text-2xl text-[#F0FAFA] font-bold">{strategy.eventName}</h1>
       <p className="text-xs mt-2 mb-4">Iniciada: {strategy.tradeDate}{strategy.isClosed ? ' · Cerrada' : ' · Activa'}</p>

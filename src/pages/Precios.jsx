@@ -1,27 +1,25 @@
+import { useNavigationState } from '../utils/navigationState';
 import { useEffect, useMemo, useState } from 'react';
-import { collection, getDocs } from 'firebase/firestore';
-import { db } from '../firebase/config';
-import AppBottomNav from '../components/AppBottomNav';
+import { readBrokerPositions } from '../utils/brokerPositions';
 import LogoutButton from '../components/LogoutButton';
 import { fetchAllPrices, getPriceRows, getMepRate } from '../utils/priceService';
-import { useHideBottomNavOnScroll } from '../utils/useHideBottomNavOnScroll';
 
 const KICKER = "font-mono text-[12px] tracking-[0.22em] uppercase text-teal-400 flex items-center gap-1.5";
 
 export default function Precios() {
   const [rows, setRows] = useState([]);
   const [portfolioTickers, setPortfolioTickers] = useState(new Set());
-  const [viewMode, setViewMode] = useState('portfolio');
+  const [viewMode, setViewMode] = useNavigationState('viewMode', 'portfolio');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [sort, setSort] = useState({ key: 'changePercent', dir: 'asc' });
-  const bottomNavHidden = useHideBottomNavOnScroll();
+  const [sort, setSort] = useNavigationState('sort', { key: 'changePercent', dir: 'asc' });
 
   useEffect(() => {
     const loadPrices = async () => {
       try {
         setError('');
-        const positionsSnap = await getDocs(collection(db, 'brokerPositions'));
+        const quotes = fetchAllPrices();
+        const positionsSnap = await readBrokerPositions();
         const tickers = new Set();
         positionsSnap.forEach((document) => {
           (document.data().assets || []).forEach((asset) => {
@@ -30,8 +28,12 @@ export default function Precios() {
           });
         });
 
-        await fetchAllPrices();
         setPortfolioTickers(tickers);
+        if (getPriceRows().length) {
+          setRows(getPriceRows());
+          setLoading(false);
+        }
+        await quotes;
         setRows(getPriceRows());
       } catch {
         setError('No se pudieron cargar los precios.');
@@ -186,7 +188,6 @@ export default function Precios() {
         )}
       </div>
 
-      <AppBottomNav hidden={bottomNavHidden} />
     </div>
   );
 }

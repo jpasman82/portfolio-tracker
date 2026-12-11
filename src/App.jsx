@@ -1,7 +1,9 @@
-﻿import { useState, useEffect } from 'react';
+﻿import NavigationSession from './components/NavigationSession';
+import { useState, useEffect, useSyncExternalStore } from 'react';
 import { lazy, Suspense } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
+import { quoteNotice, subscribeToQuotes } from './utils/priceService';
 import { auth } from './firebase/config';
 import {
   isPlatformAuthenticatorAvailable,
@@ -28,6 +30,15 @@ const Precios = lazy(() => import('./pages/Precios'));
 const YahooChart = lazy(() => import('./pages/YahooChart'));
 const Activos = lazy(() => import('./pages/Activos'));
 const LoanDetail = lazy(() => import('./pages/LoanDetail'));
+
+function QuoteNotice() {
+  const { pathname } = useLocation();
+  const notice = useSyncExternalStore(subscribeToQuotes, quoteNotice);
+  const usesQuotes = ['/', '/unificada', '/precios', '/maximos', '/rotaciones'].includes(pathname)
+    || pathname.startsWith('/broker/') || pathname.startsWith('/evento/');
+  if (!usesQuotes || !notice) return null;
+  return <p role="status" className="text-center text-sm text-amber-200 px-4 py-2 bg-[#122329]">{notice}</p>;
+}
 
 function RouteLoading() {
   return (
@@ -271,23 +282,26 @@ export default function App() {
       {user && showSetup && (
         <BiometricSetupModal user={user} onDone={() => setShowSetup(false)} />
       )}
-      <Suspense fallback={<RouteLoading />}>
-        <Routes>
-          <Route path="/login" element={user ? <Navigate to="/" replace /> : <Login />} />
-          <Route path="/" element={<RequireAuth user={user}><Home /></RequireAuth>} />
-          <Route path="/broker/:id" element={<RequireAuth user={user}><BrokerDetail /></RequireAuth>} />
-          <Route path="/rotaciones" element={<RequireAuth user={user}><Dashboard /></RequireAuth>} />
-          <Route path="/rotaciones/nueva" element={<RequireAuth user={user}><NewEvent /></RequireAuth>} />
-          <Route path="/evento/:id" element={<RequireAuth user={user}><EventDetail /></RequireAuth>} />
-          <Route path="/unificada" element={<RequireAuth user={user}><Unified /></RequireAuth>} />
-          <Route path="/evolucion" element={<RequireAuth user={user}><PortfolioHistory /></RequireAuth>} />
-          <Route path="/precios" element={<RequireAuth user={user}><Precios /></RequireAuth>} />
-          <Route path="/maximos" element={<RequireAuth user={user}><Maximos /></RequireAuth>} />
-          <Route path="/yahoo/:symbol" element={<RequireAuth user={user}><YahooChart /></RequireAuth>} />
-          <Route path="/activos" element={<RequireAuth user={user}><Activos currentUser={user} /></RequireAuth>} />
-          <Route path="/activos/prestamos/:loanId" element={<RequireAuth user={user}><LoanDetail currentUser={user} /></RequireAuth>} />
-        </Routes>
-      </Suspense>
+      {user && <QuoteNotice />}
+      <NavigationSession key={user?.uid} enabled={Boolean(user)}>
+        <Suspense fallback={<RouteLoading />}>
+          <Routes>
+            <Route path="/login" element={user ? <Navigate to="/" replace /> : <Login />} />
+            <Route path="/" element={<RequireAuth user={user}><Home /></RequireAuth>} />
+            <Route path="/broker/:id" element={<RequireAuth user={user}><BrokerDetail /></RequireAuth>} />
+            <Route path="/rotaciones" element={<RequireAuth user={user}><Dashboard /></RequireAuth>} />
+            <Route path="/rotaciones/nueva" element={<RequireAuth user={user}><NewEvent /></RequireAuth>} />
+            <Route path="/evento/:id" element={<RequireAuth user={user}><EventDetail /></RequireAuth>} />
+            <Route path="/unificada" element={<RequireAuth user={user}><Unified /></RequireAuth>} />
+            <Route path="/evolucion" element={<RequireAuth user={user}><PortfolioHistory /></RequireAuth>} />
+            <Route path="/precios" element={<RequireAuth user={user}><Precios /></RequireAuth>} />
+            <Route path="/maximos" element={<RequireAuth user={user}><Maximos /></RequireAuth>} />
+            <Route path="/yahoo/:symbol" element={<RequireAuth user={user}><YahooChart /></RequireAuth>} />
+            <Route path="/activos" element={<RequireAuth user={user}><Activos currentUser={user} /></RequireAuth>} />
+            <Route path="/activos/prestamos/:loanId" element={<RequireAuth user={user}><LoanDetail currentUser={user} /></RequireAuth>} />
+          </Routes>
+        </Suspense>
+      </NavigationSession>
     </BrowserRouter>
   );
 }

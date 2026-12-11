@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { db } from '../firebase/config';
-import AppBottomNav from '../components/AppBottomNav';
 import LogoutButton from '../components/LogoutButton';
 import LoanMovementForm from '../features/loans/LoanMovementForm';
 import LoanMovementDeleteDialog from '../features/loans/LoanMovementDeleteDialog';
@@ -25,7 +24,6 @@ import {
   statusLabel,
   todayDateOnly,
 } from '../features/loans/loanUi';
-import { useHideBottomNavOnScroll } from '../utils/useHideBottomNavOnScroll';
 import './Activos.css';
 
 const loanRepository = createLoanRepository(db);
@@ -129,7 +127,6 @@ export default function LoanDetail({
   const [movementDialog, setMovementDialog] = useState(null);
   const [deleteDialog, setDeleteDialog] = useState(null);
   const [termsDialog, setTermsDialog] = useState(null);
-  const bottomNavHidden = useHideBottomNavOnScroll();
 
   useEffect(() => {
     let active = true;
@@ -464,7 +461,6 @@ export default function LoanDetail({
           onSaved={changesSaved}
         />
       )}
-      <AppBottomNav hidden={bottomNavHidden} />
     </div>
   );
 }

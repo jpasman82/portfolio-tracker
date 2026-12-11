@@ -1,10 +1,9 @@
-﻿import { useState, useEffect, useRef } from 'react';
-import AppBottomNav from '../components/AppBottomNav';
+﻿import { useNavigationState } from '../utils/navigationState';
+import { useState, useEffect, useRef } from 'react';
 import LogoutButton from '../components/LogoutButton';
 import { fetchPortfolioValuation, parsePortfolioNumber } from '../utils/portfolioValuation';
 import { esMercadoAbierto } from '../utils/marketHours';
 import { getBrokerName } from '../utils/brokers';
-import { useHideBottomNavOnScroll } from '../utils/useHideBottomNavOnScroll';
 import './Unified.css';
 
 const KICKER = "font-mono text-[12px] tracking-[0.22em] uppercase text-teal-400 flex items-center gap-1.5";
@@ -20,12 +19,11 @@ export default function Unified() {
   const [lastUpdated, setLastUpdated] = useState(null);
   const [missingPrices, setMissingPrices] = useState([]);
   const [mercadoAbierto, setMercadoAbierto] = useState(() => esMercadoAbierto());
-  const [pieMode, setPieMode] = useState('cat');
+  const [pieMode, setPieMode] = useNavigationState('pieMode', 'cat');
   const [hoverData, setHoverData] = useState(null);
-  const [expandedTicker, setExpandedTicker] = useState(null);
+  const [expandedTicker, setExpandedTicker] = useNavigationState('expandedTicker', null);
   const gridRef = useRef(null);
   const refreshInProgress = useRef(false);
-  const bottomNavHidden = useHideBottomNavOnScroll();
 
   const baseColors = ['#2DD4BF', '#34D399', '#FBBF24', '#A78BFA', '#FB923C', '#F472B6', '#4ADE80', '#38BDF8', '#E879F9', '#818CF8', '#FF6B6B', '#22D3EE', '#94A3B8'];
 
@@ -533,7 +531,6 @@ export default function Unified() {
         </div>
       </div>
 
-      <AppBottomNav hidden={bottomNavHidden} />
     </div>
   );
 }

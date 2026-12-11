@@ -1,4 +1,5 @@
 import { collection, doc, getDocs, orderBy, query, serverTimestamp, setDoc } from 'firebase/firestore';
+import { createSessionRead } from './sessionRead';
 import { db } from '../firebase/config';
 
 const SNAPSHOT_COLLECTION = 'portfolioDailySnapshots';
@@ -37,10 +38,14 @@ export async function saveManualPortfolioSnapshot({
   };
 
   await setDoc(doc(db, MANUAL_BASELINE_COLLECTION, date), payload, { merge: true });
+  historyRead.invalidate();
   return payload;
 }
 
-export async function fetchPortfolioSnapshots() {
+const historyRead = createSessionRead(loadHistory, 60_000);
+export const fetchPortfolioSnapshots = historyRead.read;
+
+async function loadHistory() {
   const ordered = (name) => query(collection(db, name), orderBy('date', 'asc'));
   const [officialResult, manualResult] = await Promise.allSettled([
     getDocs(ordered(SNAPSHOT_COLLECTION)),

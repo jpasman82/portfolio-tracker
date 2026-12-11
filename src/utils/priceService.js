@@ -1,7 +1,7 @@
 // src/utils/priceService.js
 
 import { bymaGet } from './bymaService';
-import { esMercadoAbierto } from './marketHours';
+import { esMercadoAbierto, esDespuesDelCierre, fechaMercadoKey } from './marketHours';
 
 // ─── Cache de módulo ──────────────────────────────────────────────────────────
 let _precios = {};
@@ -11,6 +11,49 @@ let _mep     = null;
 let _cable   = null;
 let _usdBondSymbols = new Set();
 let pricesInFlight = null;
+let requestSession = null;
+let lastBatch = null;
+let lastFailure = false;
+const MINUTE = 60_000;
+const listeners = new Set();
+
+export function subscribeToQuotes(listener) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function notifyQuotes() {
+  for (const listener of listeners) listener();
+}
+
+function marketSession(date) {
+  const phase = esMercadoAbierto(date) ? 'open' : esDespuesDelCierre(date) ? 'close' : 'before';
+  return [fechaMercadoKey(date), phase].join('/');
+}
+
+export function getQuoteStatus() {
+  return {
+    updatedAt: lastBatch?.updatedAt ?? null,
+    failed: lastFailure,
+    partial: lastBatch?.partial ?? false,
+  };
+}
+
+export function getPreviousQuotes() {
+  if (!lastBatch) return null;
+  return { prices: _precios, rows: _priceRows, mep: _mep, cable: _cable, updatedAt: lastBatch.updatedAt };
+}
+
+export function quoteNotice() {
+  if (!lastFailure && !lastBatch?.partial && !pricesInFlight) return '';
+  const time = lastBatch && new Date(lastBatch.updatedAt).toLocaleString('es-AR', {
+    day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
+  });
+  if (lastFailure) return time ? `Falló la actualización de BYMA. Cotizaciones del ${time}.` : 'Cotizaciones de BYMA no disponibles.';
+  if (pricesInFlight) return time ? `Actualizando BYMA. Cotizaciones del ${time}.` : '';
+  return 'BYMA devolvió cotizaciones parciales.';
+}
+
 const pause = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
 // ─── Endpoints ────────────────────────────────────────────────────────────────
@@ -128,7 +171,7 @@ async function fetchMap(endpoint, marketOpen) {
     return { prices: toMap(items, marketOpen), meta: toMetaMap(items, marketOpen) };
   } catch (err) {
     console.error(`[priceService] Error en ${endpoint}:`, err.message);
-    return { prices: {}, meta: {} };
+    return { prices: {}, meta: {}, failed: true };
   }
 }
 
@@ -141,13 +184,30 @@ function mergeQuoteData(primary, fallback) {
 
 // ─── API pública ──────────────────────────────────────────────────────────────
 
-export function fetchAllPrices() {
-  pricesInFlight ??= loadPrices().finally(() => { pricesInFlight = null; });
+export function fetchAllPrices({ force = false } = {}) {
+  const now = new Date();
+  const session = marketSession(now);
+  if (pricesInFlight) {
+    if (requestSession === session) return pricesInFlight;
+    return pricesInFlight.then(() => fetchAllPrices({ force }));
+  }
+  if (!force && !lastFailure && lastBatch?.session === session) {
+    const age = now.getTime() - lastBatch.updatedAt;
+    const closed = !esMercadoAbierto(now) && !lastBatch.partial;
+    if (age >= 0 && (closed || age < MINUTE)) return Promise.resolve(_precios);
+  }
+
+  requestSession = session;
+  pricesInFlight = loadPrices(now, session).finally(() => {
+    pricesInFlight = null;
+    notifyQuotes();
+  });
+  notifyQuotes();
   return pricesInFlight;
 }
 
-async function loadPrices() {
-  const marketOpen = esMercadoAbierto();
+async function loadPrices(started, session) {
+  const marketOpen = esMercadoAbierto(started);
   const quotes = {};
   // Fetch the main settlement for all groups before spending requests on fallbacks.
   for (const [group, endpoint] of Object.entries(EP)) {
@@ -162,18 +222,23 @@ async function loadPrices() {
   const arsMap = bonosARSData.prices;
   const usdMap = bonosUSDData.prices;
   const extMap = bonosEXTData.prices;
-  _usdBondSymbols = new Set([
+  const usdBondSymbols = new Set([
     ...Object.keys(usdMap),
     ...Object.keys(extMap),
   ]);
 
-  _precios = {
+  const prices = {
     ...accionesData.prices,
     ...cedearsData.prices,
     ...arsMap,
     ...usdMap,
     ...extMap,
   };
+
+  if (!Object.keys(prices).length) {
+    lastFailure = true;
+    return _precios;
+  }
 
   // MEP   = AL30(ARS) / AL30D(USD)  →  pesos por dólar MEP
   // Cable = AL30(ARS) / AL30C(EXT)  →  pesos por dólar cable
@@ -183,18 +248,18 @@ async function loadPrices() {
 
   console.log('[priceService] AL30:', al30, '| AL30D:', al30d, '| AL30C:', al30c);
 
-  _mep   = (al30 && al30d) ? al30 / al30d : null;
-  _cable = (al30 && al30c) ? al30 / al30c : null;
+  let mep   = (al30 && al30d) ? al30 / al30d : null;
+  let cable = (al30 && al30c) ? al30 / al30c : null;
 
   const al30Prev = bonosARSData.meta['AL30']?.previousClose;
   const al30dPrev = bonosUSDData.meta['AL30D']?.previousClose ?? bonosUSDData.meta['AL30']?.previousClose;
   const previousMep = (al30Prev && al30dPrev) ? al30Prev / al30dPrev : null;
 
-  const accionesUsdMeta = toDollarMetaMap(accionesData.meta, _mep, previousMep);
-  const cedearsUsdMeta = toDollarMetaMap(cedearsData.meta, _mep, previousMep);
-  const bonosARSUsdMeta = toDollarMetaMap(bonosARSData.meta, _mep, previousMep);
+  const accionesUsdMeta = toDollarMetaMap(accionesData.meta, mep, previousMep);
+  const cedearsUsdMeta = toDollarMetaMap(cedearsData.meta, mep, previousMep);
+  const bonosARSUsdMeta = toDollarMetaMap(bonosARSData.meta, mep, previousMep);
 
-  _priceMeta = {
+  const priceMeta = {
     ...accionesUsdMeta,
     ...cedearsUsdMeta,
     ...bonosARSUsdMeta,
@@ -202,7 +267,7 @@ async function loadPrices() {
     ...bonosEXTData.meta,
   };
 
-  _priceRows = [
+  const priceRows = [
     ...toPriceRows(accionesUsdMeta, 'Acción'),
     ...toPriceRows(cedearsUsdMeta, 'CEDEAR'),
     ...toPriceRows(bonosARSUsdMeta, 'Bono', 'MEP'),
@@ -210,32 +275,45 @@ async function loadPrices() {
     ...toPriceRows(bonosEXTData.meta, 'Bono', 'Cable'),
   ];
 
-  if (_mep)   console.log('[priceService] MEP (BYMA):', _mep.toFixed(2));
+  if (mep)   console.log('[priceService] MEP (BYMA):', mep.toFixed(2));
   if (previousMep) console.log('[priceService] MEP cierre (BYMA):', previousMep.toFixed(2));
-  if (_cable) console.log('[priceService] Cable (BYMA):', _cable.toFixed(2));
+  if (cable) console.log('[priceService] Cable (BYMA):', cable.toFixed(2));
 
-  if (!_mep || !_cable) {
+  if (!mep || !cable) {
     console.warn('[priceService] MEP/Cable incompletos desde BYMA — consultando dolarapi.com...');
     try {
       const [resMep, resCable] = await Promise.all([
-        _mep   ? Promise.resolve(null) : fetch('https://dolarapi.com/v1/dolares/bolsa'),
-        _cable ? Promise.resolve(null) : fetch('https://dolarapi.com/v1/dolares/contadoconliqui'),
+        mep   ? Promise.resolve(null) : fetch('https://dolarapi.com/v1/dolares/bolsa', { signal: AbortSignal.timeout(6500) }),
+        cable ? Promise.resolve(null) : fetch('https://dolarapi.com/v1/dolares/contadoconliqui', { signal: AbortSignal.timeout(6500) }),
       ]);
       if (resMep) {
         const d = await resMep.json();
-        _mep = d.venta ?? d.compra ?? null;
-        if (_mep) console.log('[priceService] MEP (dolarapi):', _mep.toFixed(2));
+        mep = d.venta ?? d.compra ?? null;
+        if (mep) console.log('[priceService] MEP (dolarapi):', mep.toFixed(2));
       }
       if (resCable) {
         const d = await resCable.json();
-        _cable = d.venta ?? d.compra ?? null;
-        if (_cable) console.log('[priceService] Cable (dolarapi):', _cable.toFixed(2));
+        cable = d.venta ?? d.compra ?? null;
+        if (cable) console.log('[priceService] Cable (dolarapi):', cable.toFixed(2));
       }
     } catch (e) {
       console.warn('[priceService] Fallback dolarapi falló:', e.message);
     }
   }
 
+  // Publish prices, FX and metadata together after asynchronous fallbacks finish.
+  _precios = prices;
+  _usdBondSymbols = usdBondSymbols;
+  _mep = mep;
+  _cable = cable;
+  _priceMeta = priceMeta;
+  _priceRows = priceRows;
+  lastFailure = false;
+  lastBatch = {
+    session,
+    updatedAt: Date.now(),
+    partial: Object.values(quotes).some(group => group.failed) || !mep || !cable,
+  };
   return _precios;
 }
 
@@ -268,7 +346,7 @@ export function isBondTicker(ticker) {
   return /^[A-Z]{2,3}\d{2}[A-Z]?$/i.test(normalized);
 }
 
-export async function fetchPreciosYDolares() {
-  const precios = await fetchAllPrices();
+export async function fetchPreciosYDolares(options) {
+  const precios = await fetchAllPrices(options);
   return { precios, mep: _mep, cable: _cable };
 }

@@ -1,15 +1,13 @@
+import { useNavigationState } from '../utils/navigationState';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { collection, getDocs } from 'firebase/firestore';
-import { db } from '../firebase/config';
-import AppBottomNav from '../components/AppBottomNav';
+import { readBrokerPositions } from '../utils/brokerPositions';
 import LogoutButton from '../components/LogoutButton';
-import { fetchAllPrices, getCclRate } from '../utils/priceService';
+import { fetchAllPrices, getCclRate, getPreviousQuotes } from '../utils/priceService';
 import { fetchGoogleFinanceQuotes } from '../utils/googleFinanceService';
 import { preciosMaximosLocalesUSD } from '../utils/maximosData';
 import { assetDictionary } from '../utils/dictionary';
 import { esMercadoAbierto } from '../utils/marketHours';
-import { useHideBottomNavOnScroll } from '../utils/useHideBottomNavOnScroll';
 import { parseNum } from '../utils/numberFormat';
 import './Maximos.css';
 
@@ -46,11 +44,10 @@ const tradingViewUrl = (symbol, range) => {
 };
 
 export default function Maximos() {
-  const [target, setTarget] = useState('enero');
+  const [target, setTarget] = useNavigationState('target', 'enero');
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [mercadoAbierto, setMercadoAbierto] = useState(() => esMercadoAbierto());
-  const bottomNavHidden = useHideBottomNavOnScroll();
 
   const fmtUSD = (v, digits = 2) => {
     if (v === null || v === undefined || Number.isNaN(v)) return '-';
@@ -70,7 +67,7 @@ export default function Maximos() {
         setMercadoAbierto(mercadoEstaAbierto);
         // BYMA devuelve closing_price / previous_close tambien con el mercado cerrado:
         // pedimos siempre y fuera de horario quedan los precios del ultimo cierre.
-        const priceMap = await fetchAllPrices();
+        const quotes = fetchAllPrices();
         const googleFinanceItems = preciosMaximosLocalesUSD
           .filter((item) => item.priceSource === 'googleFinance')
           .map((item) => ({
@@ -78,12 +75,13 @@ export default function Maximos() {
             symbol: item.googleFinanceSymbol || item.ticker,
             exchange: item.googleFinanceExchange || 'NASDAQ',
           }));
-        const googleFinancePrices = await fetchGoogleFinanceQuotes(googleFinanceItems);
-        const cableRate = getCclRate();
+        const [googleFinancePrices, positionsSnap] = await Promise.all([
+          fetchGoogleFinanceQuotes(googleFinanceItems),
+          readBrokerPositions(),
+        ]);
         const maxTickers = new Set(preciosMaximosLocalesUSD.map((item) => item.ticker));
         const holdingsByTicker = {};
 
-        const positionsSnap = await getDocs(collection(db, "brokerPositions"));
         positionsSnap.forEach((doc) => {
           const data = doc.data();
           (data.assets || []).forEach((asset) => {
@@ -93,7 +91,7 @@ export default function Maximos() {
           });
         });
 
-        const nextRows = preciosMaximosLocalesUSD.map((item) => {
+        const buildRows = (priceMap, cableRate) => preciosMaximosLocalesUSD.map((item) => {
           const googleFinanceQuote = googleFinancePrices[item.ticker] || null;
           const usesGoogleFinance = item.priceSource === 'googleFinance';
           const localARS = usesGoogleFinance ? null : priceMap[item.ticker] ?? null;
@@ -128,7 +126,13 @@ export default function Maximos() {
           };
         });
 
-        setRows(nextRows);
+        const previous = getPreviousQuotes();
+        if (previous) {
+          setRows(buildRows(previous.prices, previous.cable));
+          setLoading(false);
+        }
+        const prices = await quotes;
+        setRows(buildRows(prices, getCclRate()));
       } catch (e) {
         console.error('[Maximos]', e.message);
       } finally {
@@ -248,7 +252,6 @@ export default function Maximos() {
         ))}
       </div>
 
-      <AppBottomNav hidden={bottomNavHidden} />
     </div>
   );
 }

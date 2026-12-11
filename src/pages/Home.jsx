@@ -1,11 +1,9 @@
 ﻿import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import AppBottomNav from '../components/AppBottomNav';
 import LogoutButton from '../components/LogoutButton';
 import { fetchAllPrices, getMepRate, getCclRate, getPriceMeta, isBondTicker } from '../utils/priceService';
 import { fetchRiskCountry } from '../utils/riskCountryService';
 import { BROKERS, createEmptyBrokerData } from '../utils/brokers';
-import { useHideBottomNavOnScroll } from '../utils/useHideBottomNavOnScroll';
 import { fetchPortfolioSnapshots } from '../utils/portfolioSnapshots';
 import { fetchPortfolioValuation, refreshBrokerPrices } from '../utils/portfolioValuation';
 import {
@@ -72,7 +70,6 @@ export default function Home() {
   const [tickerTape, setTickerTape] = useState([]);
   const [portfolioSnapshots, setPortfolioSnapshots] = useState([]);
   const [mercadoAbierto, setMercadoAbierto] = useState(() => esMercadoAbierto());
-  const bottomNavHidden = useHideBottomNavOnScroll();
 
 
   const refreshSnapshotHistory = async () => {
@@ -86,58 +83,67 @@ export default function Home() {
     }
   };
 
-  const fetchBalances = async () => {
-    try {
-      if (!getMepRate() || !getCclRate()) {
-        try {
-          await fetchAllPrices();
-        } catch (err) {
-          console.warn('[Home] Cotizaciones MEP/Cable:', err.message);
-        }
-      }
-      const valuation = await fetchPortfolioValuation({ refreshPrices: false });
-      const newBrokerData = createEmptyBrokerData();
-      let latestTimestamp = 0;
-      const missingPrices = new Set();
-      const heldTickers = new Set();
-      valuation.brokers.forEach(broker => {
-        newBrokerData[broker.brokerId] = {
-          balance: broker.netUsd,
-          assetsTotal: broker.assetsUsd,
-          debt: broker.debtUsd,
-          updated: broker.lastUpdated ? new Date(broker.lastUpdated) : null,
-        };
-        broker.assets.forEach(asset => {
-          if (!asset.isBond && isBondTicker(asset.ticker) === false) heldTickers.add(asset.ticker);
-        });
-        broker.missingPrices.forEach(ticker => missingPrices.add(ticker));
-        if (broker.lastUpdated) latestTimestamp = Math.max(latestTimestamp, new Date(broker.lastUpdated).getTime());
+  const displayBalances = (valuation) => {
+    const newBrokerData = createEmptyBrokerData();
+    let latestTimestamp = 0;
+    const missingPrices = new Set();
+    const heldTickers = new Set();
+    valuation.brokers.forEach(broker => {
+      newBrokerData[broker.brokerId] = {
+        balance: broker.netUsd,
+        assetsTotal: broker.assetsUsd,
+        debt: broker.debtUsd,
+        updated: broker.lastUpdated ? new Date(broker.lastUpdated) : null,
+      };
+      broker.assets.forEach(asset => {
+        if (!asset.isBond && isBondTicker(asset.ticker) === false) heldTickers.add(asset.ticker);
       });
+      broker.missingPrices.forEach(ticker => missingPrices.add(ticker));
+      if (broker.lastUpdated) latestTimestamp = Math.max(latestTimestamp, new Date(broker.lastUpdated).getTime());
+    });
 
-      setBrokerData(newBrokerData);
-      setMep(getMepRate());
-      setCable(getCclRate());
-      refreshSnapshotHistory();
-      fetchRiskCountry()
-        .then(setRiskCountry)
-        .catch((err) => console.warn('[Home] Riesgo pais:', err.message));
-      const priceMeta = getPriceMeta();
-      setTickerTape(
-        [...heldTickers]
-          .map((ticker) => ({ ticker, changePercent: priceMeta[ticker]?.changePercent, currency: priceMeta[ticker]?.variationCurrency }))
-          .filter((item) => Number.isFinite(item.changePercent))
-          .sort((a, b) => a.changePercent - b.changePercent)
+    setBrokerData(newBrokerData);
+    setMep(getMepRate());
+    setCable(getCclRate());
+    const priceMeta = getPriceMeta();
+    setTickerTape(
+      [...heldTickers]
+        .map((ticker) => ({ ticker, changePercent: priceMeta[ticker]?.changePercent, currency: priceMeta[ticker]?.variationCurrency }))
+        .filter((item) => Number.isFinite(item.changePercent))
+        .sort((a, b) => a.changePercent - b.changePercent)
+    );
+
+    if (latestTimestamp > 0) {
+      const d = new Date(latestTimestamp);
+      setLatestGlobalUpdate(
+        `Act: ${d.toLocaleDateString('es-AR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} hs${missingPrices.size > 0 ? ` · Cotización anterior: ${[...missingPrices].sort().join(', ')}` : ''}`
       );
+    } else {
+      setLatestGlobalUpdate('Sin registros');
+    }
+    return latestTimestamp;
+  };
 
-      if (latestTimestamp > 0) {
-        const d = new Date(latestTimestamp);
-        setLatestGlobalUpdate(
-          `Act: ${d.toLocaleDateString('es-AR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} hs${missingPrices.size > 0 ? ` · Cotización anterior: ${[...missingPrices].sort().join(', ')}` : ''}`
-        );
-      } else {
-        setLatestGlobalUpdate('Sin registros');
+  const fetchBalances = async ({ loadFx = true, preview = false } = {}) => {
+    try {
+      const needsFx = loadFx && (!getMepRate() || !getCclRate());
+      const quotes = needsFx ? fetchAllPrices().catch(err => {
+        console.warn('[Home] Cotizaciones MEP/Cable:', err.message);
+      }) : null;
+      const valuation = await fetchPortfolioValuation({ refreshPrices: false });
+      const timestamp = displayBalances(valuation);
+      setLoading(false);
+      if (!preview) {
+        refreshSnapshotHistory();
+        fetchRiskCountry()
+          .then(setRiskCountry)
+          .catch((err) => console.warn('[Home] Riesgo pais:', err.message));
       }
-      return latestTimestamp;
+      if (quotes) {
+        await quotes;
+        return displayBalances(await fetchPortfolioValuation({ refreshPrices: false }));
+      }
+      return timestamp;
     } catch (e) {
       console.error('[fetchBalances]', e);
       return 0;
@@ -168,9 +174,9 @@ export default function Home() {
 
     if (!silencioso) setUpdatingPrices(true);
     try {
-      await refreshBrokerPrices({ force: !silencioso });
-      await fetchBalances();
-      return true;
+      const updated = await refreshBrokerPrices({ force: !silencioso });
+      await fetchBalances({ loadFx: false });
+      return updated;
     } catch (error) {
       if (!silencioso) alert(`Error al actualizar: ${error.message}`);
       else console.error('[auto-refresh] Error:', error.message);
@@ -185,7 +191,8 @@ export default function Home() {
       const abierto = esMercadoAbierto();
       setMercadoAbierto(abierto);
       if (abierto) {
-        await handleUpdatePrices(true);
+        await fetchBalances({ loadFx: false, preview: true });
+        if (refreshActivo) await handleUpdatePrices(true);
       } else {
         const latestTimestamp = await fetchBalances();
         const ahora = new Date();
@@ -210,13 +217,13 @@ export default function Home() {
         }
       }
     };
+    let refreshActivo = true;
     init();
     const estadoMercado = setInterval(() => {
       setMercadoAbierto(esMercadoAbierto());
     }, 30 * 1000);
 
     let refreshTimer = null;
-    let refreshActivo = true;
     const programarProximoRefresh = () => {
       refreshTimer = setTimeout(async () => {
         if (!refreshActivo) return;
@@ -532,7 +539,6 @@ export default function Home() {
         })}
       </div>
 
-      <AppBottomNav hidden={bottomNavHidden} />
     </div>
   );
 }
