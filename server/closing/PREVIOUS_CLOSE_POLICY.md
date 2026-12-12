@@ -28,7 +28,10 @@ and debt. An undetermined total is null in the affected currency.
 Official prior-session observations with matching identity, currency and unit
 can supply an estimate for an instrument. The existing dated CO26 exception
 also applies after its observation date. Both carry their source and date.
-MEP and CABLE require current, matching BYMA legs. Trades, closing_price and
+For MEP and CABLE estimates, both validated legs must come from the
+same preceding trading close. A missing leg never uses a mixed-date ratio.
+The prior close date and both inputs are recorded separately in estimatedRates.
+Partial rows remain eligible for upgrade. Estimates are never rolled forward again. Trades, closing_price and
 undated broker prices are ineligible as general references.
 
 The first writer freezes broker inputs before querying BYMA. Same-day retries

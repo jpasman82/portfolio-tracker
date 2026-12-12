@@ -69,9 +69,17 @@ describe('versioned BYMA 2026 calendar', () => {
     expect(classifyBymaDate('2026-11-06').state).toBe(CALENDAR_STATES.LIMITED_WITH_TRADING);
   });
 
+  it.each([
+    ['2027-01-04', '2026-12-30'], ['2027-02-10', '2027-02-05'],
+    ['2027-03-29', '2027-03-25'], ['2027-06-22', '2027-06-18'],
+    ['2027-08-17', '2027-08-13'], ['2027-10-12', '2027-10-08'],
+  ])('resolves %s under the provisional 2027 calendar', (date, previous) => {
+    expect(previousTradingSession(date)).toBe(previous);
+  });
+
   it('fails closed outside the versioned year', () => {
-    expect(() => previousTradingSession('2027-01-04')).toThrow('CALENDAR_UNKNOWN');
-    expect(BYMA_CALENDAR).toMatchObject({ version: 'byma-trading-calendar-2026-v1', years: [2026], reviewedAt: '2026-09-17' });
+    expect(() => previousTradingSession('2028-01-04')).toThrow('CALENDAR_UNKNOWN');
+    expect(BYMA_CALENDAR).toMatchObject({ years: [2026, 2027], provisionalYears: [2027] });
   });
 });
 
@@ -465,4 +473,58 @@ it('keeps concurrent complementary partial observations with optimistic locking'
   const saved = await store.list('portfolioDailySnapshots');
   expect(saved).toHaveLength(1);
   expect(saved[0].data).toMatchObject({ isComplete: true, totals: { netArs: 500 }, fallbackPrices: [] });
+});
+
+describe('prior trading close estimates', () => {
+  async function seed(store, held = positions()) {
+    const source = responses();
+    for (const group of Object.values(source)) for (const row of group.result) row.Date = '2026-11-26';
+    await runMorning({ informationDate: '2026-11-26', store, byma: byma(source),
+      loadPositions: async () => held, now: () => '2026-11-26T14:00:00Z', log: () => {} });
+  }
+
+  it('estimates from the immediately preceding close before opening and replaces every estimate on recovery', async () => {
+    const store = new MemoryStore();
+    await seed(store);
+    await runMorning({ informationDate: INFORMATION_DATE, prepareOnly: true, store,
+      loadPositions: async () => positions('GGAL', 2), now: () => '2026-11-27T11:10:00Z', log: () => {} });
+    const early = (await store.get('portfolioDailySnapshots/2026-11-26')).data;
+    expect(early).toMatchObject({ phase: 'AWAITING_QUOTES', isComplete: false,
+      totals: { netArs: 200, netUsd: 0.2 }, estimatedRates: { mep: { referenceDate: '2026-11-25' } },
+      fallbackPrices: [{ referenceDate: '2026-11-25', providerDate: '2026-11-26' }] });
+    const failed = await execute({ store, source: {} });
+    expect(failed.snapshot.totals).toEqual(early.totals);
+    const current = responses();
+    current.acciones.result[0].previous_close = 110;
+    const { snapshot } = await execute({ store, source: current });
+    expect(snapshot).toMatchObject({ isComplete: true, fallbackPrices: [], totals: { netArs: 220 } });
+    expect(snapshot.estimatedRates).toEqual({});
+  });
+
+  it('does not mix FX legs from different dates or discard valid legs on retry', async () => {
+    const store = new MemoryStore();
+    const held = positions('CABLE', 1);
+    await seed(store, held);
+    const source = responses();
+    source.bonosARS.result[0].previous_close = 2400;
+    delete source.bonosUSD;
+    delete source.bonosEXT;
+    const { snapshot } = await execute({ store, held, source });
+    expect(snapshot.rates).toMatchObject({ mep: 1000, cable: 1200 / 1.1 });
+    expect(snapshot.estimatedRates.cable.legs.map(q => q.providerDate)).toEqual(['2026-11-26', '2026-11-26']);
+    const next = responses();
+    delete next.bonosARS;
+    const fixed = await execute({ store, source: next });
+    expect(fixed.snapshot).toMatchObject({ isComplete: true, rates: { mep: 2000, cable: 2400 / 1.1 } });
+  });
+
+  it('never chains an estimate across two missing sessions', async () => {
+    const store = new MemoryStore();
+    await seed(store);
+    await execute({ store, source: {} });
+    await runMorning({ informationDate: '2026-11-30', store, byma: byma({}), loadPositions: async () => positions(),
+      now: () => '2026-11-30T14:00:00Z', log: () => {} });
+    const { data } = await store.get('portfolioDailySnapshots/2026-11-27');
+    expect(data).toMatchObject({ fallbackPrices: [], rates: { mep: null }, totals: { netUsd: null, netArs: null } });
+  });
 });

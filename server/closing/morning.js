@@ -2,7 +2,7 @@ import { calendarTrace, CALENDAR_STATES, classifyBymaDate, previousTradingSessio
 import { valueMorningPositions } from './morning-valuation.js';
 import { GROUPS, hash, number } from './model.js';
 
-export const MORNING_POLICY_VERSION = 'morning-previous-close-v5';
+export const MORNING_POLICY_VERSION = 'morning-previous-close-v6';
 export const MORNING_PRICE_POLICY = 'BYMA_SNAPSHOT_PREVIOUS_CLOSE';
 export const MORNING_SOURCE = 'vercel-cron-morning-previous-close';
 export const VALUATION_SCOPE = Object.freeze({ name: 'BROKERS_ONLY', collection: 'brokerPositions' });
@@ -278,20 +278,21 @@ function storedQuote(key, quote) {
 }
 
 // Only reuse an official, identifiable instrument with the expected unit and date.
-// FX legs must always come from the session being valued.
+// A reference is never carried through a second session. FX is handled in pairs.
 function priorReference(requirement, previous, informationDate) {
-  if (requirement.key.startsWith('fx:') || previous?.source !== MORNING_SOURCE
+  if (previous?.source !== MORNING_SOURCE
     || previous.pricePolicy !== MORNING_PRICE_POLICY || !(previous.informationDate < informationDate)) return null;
   const prior = previous.priceObservations?.find((row) => row.key === requirement.key);
   if (!prior || !requirement.groups.includes(prior.group) || !requirement.symbols.includes(prior.providerSymbol)
     || !/^\d{4}-\d{2}-\d{2}$/.test(prior.providerDate) || prior.providerDate > previous.informationDate
-    || !(prior.status === 'VALID' || prior.status === 'VALID_FALLBACK')) return null;
+    || prior.status !== 'VALID' || prior.stale || prior.source !== 'BYMA_SNAPSHOT'
+    || prior.priceType !== 'PREVIOUS_CLOSE' || prior.providerDate !== previous.informationDate) return null;
   const checked = normalizePreviousClose({ symbol: prior.providerSymbol, security_id: prior.securityId,
     settlPeriod: prior.settlement, market: prior.market, operativeForm: prior.operativeForm, currency: prior.currency,
     category: prior.category, previous_close: prior.previousClose, Date: prior.providerDate }, prior.group, prior.providerDate);
   if (checked.status !== 'VALID' || checked.quoteUnit !== prior.quoteUnit) return null;
   return { ...storedQuote(requirement.key, checked), status: 'VALID_FALLBACK', priceType: 'LAST_KNOWN_PREVIOUS_CLOSE',
-    source: 'PRIOR_OFFICIAL_SNAPSHOT', stale: true };
+    source: 'PRIOR_OFFICIAL_SNAPSHOT', referenceDate: previous.valuationDate, stale: true };
 }
 
 function buildMorningSnapshot({ informationDate, valuationDate, capturedAt, input, market, current, previous }) {
@@ -321,7 +322,8 @@ function buildMorningSnapshot({ informationDate, valuationDate, capturedAt, inpu
       detail.reasons.push(...requirement.groups.filter((group) => groupErrors[group]).map((group) => groupErrors[group]));
       detail.reasons = [...new Set(detail.reasons)].sort();
       missing.push(detail);
-      let reference = earlier ?? priorReference(requirement, previous, informationDate);
+      if (key.startsWith('fx:')) continue;
+      let reference = priorReference(requirement, previous, informationDate) ?? earlier;
       if (!reference) {
         const approved = selectApprovedLastKnownPrice(requirement, input.bindings);
         if (approved && approved.providerDate < informationDate) reference = storedQuote(key, approved);
@@ -329,32 +331,53 @@ function buildMorningSnapshot({ informationDate, valuationDate, capturedAt, inpu
       if (reference) selected.set(key, reference);
     }
   }
-  const ratio = (denominatorKey) => {
-    const ratio = selected.get('fx:MEP:ARS')?.previousClose / selected.get(denominatorKey)?.previousClose;
-    return ratio > 0 && Number.isFinite(ratio) ? ratio : null;
+  // Keep today's available legs for retries. A reference rate uses both
+  // legs of one previous session, never one current leg and one stale leg.
+  const estimatedRates = {};
+  const ratio = (name, denominatorKey) => {
+    const denominator = input.requirements.find(row => row.key === denominatorKey);
+    if (!denominator) return null;
+    const numeratorKey = 'fx:MEP:ARS';
+    const rate = selected.get(numeratorKey)?.previousClose / selected.get(denominatorKey)?.previousClose;
+    if (rate > 0 && Number.isFinite(rate)) return rate;
+    const ars = priorReference(input.requirements.find(row => row.key === numeratorKey), previous, informationDate);
+    const usd = priorReference(denominator, previous, informationDate);
+    const reference = ars?.previousClose / usd?.previousClose;
+    if (reference > 0 && Number.isFinite(reference)) {
+      estimatedRates[name] = { referenceDate: ars.referenceDate, legs: [ars, usd] };
+      return reference;
+    }
+    const savedRate = current?.estimatedRates?.[name];
+    if (savedRate && current.rates[name] > 0) {
+      estimatedRates[name] = savedRate;
+      return current.rates[name];
+    }
+    return null;
   };
-  const mep = ratio('fx:MEP:USD');
-  const cable = ratio('fx:CABLE:EXT');
+  const mep = ratio('mep', 'fx:MEP:USD');
+  const cable = ratio('cable', 'fx:CABLE:EXT');
   const calculated = valueMorningPositions(input, selected, mep, cable, capturedAt);
   const priceObservations = [...selected.values()];
   const fallbackPrices = priceObservations.filter((quote) => quote.stale);
-  const isComplete = !missing.length && mep !== null && (!selected.has('fx:CABLE:EXT') || cable !== null);
+  const hasEstimates = fallbackPrices.length > 0 || Object.keys(estimatedRates).length > 0;
+  const isComplete = !hasEstimates && !missing.length && mep !== null && (!selected.has('fx:CABLE:EXT') || cable !== null);
   const groupDates = { ...current?.groupDates, ...market.groupDates };
-  const buildId = hash({ inputHash: input.inputHash, informationDate, valuationDate, priceObservations, missing, groupDates, groupErrors });
+  const buildId = hash({ inputHash: input.inputHash, informationDate, valuationDate, priceObservations, estimatedRates, missing, groupDates, groupErrors });
   return { ...calculated, date: valuationDate, valuationDate, informationDate, source: MORNING_SOURCE,
     capturedAt: current?.capturedAt ?? capturedAt, updatedAt: capturedAt, isComplete,
     economicStatus: isComplete ? 'COMPLETE' : 'PARTIAL', valuationScope: VALUATION_SCOPE.name,
     inputSource: VALUATION_SCOPE.collection, inputHash: input.inputHash,
     frozenInput: isComplete ? null : input, policyVersion: MORNING_POLICY_VERSION, pricePolicy: MORNING_PRICE_POLICY,
-    priceSource: fallbackPrices.length ? 'BYMA_SNAPSHOT_WITH_APPROVED_LAST_KNOWN_FALLBACK' : 'BYMA_SNAPSHOT',
+    estimatedRates, priceSource: hasEstimates ? 'BYMA_SNAPSHOT_WITH_APPROVED_LAST_KNOWN_FALLBACK' : 'BYMA_SNAPSHOT',
     dailyPriceDefinition: 'BYMA previous_close for the following information date; dated references are flagged as estimates',
     groupDates, groupErrors, missing, calendar: calendarTrace(informationDate, valuationDate),
-    rates: { mep, cable, mepSource: { ars: 'AL30', usd: 'AL30D', priceType: 'PREVIOUS_CLOSE' } },
+    rates: { mep, cable, mepSource: { ars: 'AL30', usd: 'AL30D', priceType: estimatedRates.mep ? 'PRIOR_OFFICIAL_SNAPSHOT' : 'PREVIOUS_CLOSE' } },
     priceObservations, fallbackPrices, b1BuildId: buildId, morningBuildId: buildId };
 }
 
 function verifyExisting(snapshot, valuationDate, informationDate) {
   const supported = snapshot.policyVersion === MORNING_POLICY_VERSION
+    || snapshot.policyVersion === 'morning-previous-close-v5'
     || (snapshot.policyVersion === 'morning-previous-close-v4' && snapshot.isComplete);
   if (snapshot.source !== MORNING_SOURCE || snapshot.pricePolicy !== MORNING_PRICE_POLICY
     || snapshot.valuationDate !== valuationDate || snapshot.informationDate !== informationDate
@@ -407,8 +430,8 @@ export async function runMorning({ informationDate, store, byma, loadPositions, 
   }
   // Before Snapshot opens, preserve the original holdings without manufacturing
   // a provider failure or replacing a partial valuation from another attempt.
-  if (prepareOnly) return result(existing.data, created ? 'PREPARED' : 'NOOP', log);
-  const entries = await Promise.all(Object.keys(GROUPS).map(async (group) => {
+  if (prepareOnly && existing.data.phase !== 'AWAITING_QUOTES') return result(existing.data, 'NOOP', log);
+  const entries = prepareOnly ? [] : await Promise.all(Object.keys(GROUPS).map(async (group) => {
     try {
       const options = GROUPS[group].type === 'fixed_income' ? { fallbackSettlement: '0001' } : undefined;
       return [group, await byma.fetchGroup(group, options)];
@@ -416,7 +439,8 @@ export async function runMorning({ informationDate, store, byma, loadPositions, 
       return [group, { error }];
     }
   }));
-  const market = collectMarketData(Object.fromEntries(entries), informationDate);
+  const market = prepareOnly ? { observations: [], groupDates: {}, groupErrors: {} }
+    : collectMarketData(Object.fromEntries(entries), informationDate);
   let previous = null;
   try {
     const previousDate = previousTradingSession(valuationDate);
@@ -433,10 +457,16 @@ export async function runMorning({ informationDate, store, byma, loadPositions, 
     }
     const snapshot = buildMorningSnapshot({ informationDate, valuationDate, capturedAt, market, previous,
       input: existing.data.frozenInput, current: existing.data });
-    if (existing.data.phase !== 'AWAITING_QUOTES' && existing.data.morningBuildId === snapshot.morningBuildId) return result(existing.data, 'NOOP', log);
+    if (prepareOnly) {
+      if (existing.data.phase !== 'AWAITING_QUOTES') return result(existing.data, 'NOOP', log);
+      snapshot.phase = 'AWAITING_QUOTES';
+    }
+    if (existing.data.phase === snapshot.phase && existing.data.morningBuildId === snapshot.morningBuildId) {
+      return result(existing.data, created ? 'PREPARED' : 'NOOP', log);
+    }
     try {
       await store.commit([{ path, data: snapshot, version: existing?.version }]);
-      return result(snapshot, created ? 'PUBLISHED' : 'UPDATED', log);
+      return result(snapshot, prepareOnly ? 'PREPARED' : created ? 'PUBLISHED' : 'UPDATED', log);
     } catch (error) {
       const latest = await store.get(path);
       if (latest?.data.morningBuildId === snapshot.morningBuildId) return result(latest.data, 'NOOP', log);

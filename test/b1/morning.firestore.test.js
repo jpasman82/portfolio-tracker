@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertFails } from '@firebase/rules-unit-testing';
-import { doc, setDoc } from 'firebase/firestore';
+import { collection, doc, documentId, getDocs, query, setDoc, where } from 'firebase/firestore';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { runMorning } from '../../server/closing/morning.js';
 import { createRestStore } from '../../server/closing/repository.js';
@@ -104,4 +104,25 @@ it('preserves a pre-open reservation through an outage and a later recovery', as
   expect(saved[0].data).toMatchObject({
     capturedAt: '2026-09-17T11:15:00Z', valuationDate: '2026-09-16', totals: { netArs: 200 },
   });
+});
+
+it('reads the dated estimate through the alert query and replaces it after provider recovery', async () => {
+  const prior = responseData();
+  for (const group of Object.values(prior)) for (const item of group.result) item.Date = '2026-09-16';
+  await runMorning({ informationDate: '2026-09-16', store,
+    byma: { fetchGroup: async group => prior[group] }, loadPositions: async () => positions,
+    now: () => '2026-09-16T14:00:00Z', log: () => {} });
+  await execute({});
+  const client = environment.authenticatedContext('user-one').firestore();
+  const watched = query(collection(client, 'portfolioDailySnapshots'),
+    where(documentId(), 'in', ['2026-09-16', '2026-09-15', '2026-09-14']));
+  const findDay = async () => (await getDocs(watched)).docs.find(d => d.id === '2026-09-16').data();
+  expect(await findDay()).toMatchObject({ isComplete: false, totals: { netUsd: 0.2 },
+    estimatedRates: { mep: { referenceDate: '2026-09-15' } },
+    fallbackPrices: [{ providerSymbol: 'GGAL', referenceDate: '2026-09-15' }] });
+  await execute();
+  const complete = await findDay();
+  expect(complete.isComplete).toBe(true);
+  expect(complete.estimatedRates).toEqual({});
+  expect(complete.fallbackPrices).toEqual([]);
 });
