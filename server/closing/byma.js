@@ -26,9 +26,11 @@ export function createBymaClient({ env = process.env, fetchImpl = fetch } = {}) 
       const fetchSettlement = async (settlement) => {
         const response = await fetchImpl(`${BASE}${endpoint(group, settlement)}`, { signal: AbortSignal.timeout(10_000),
           headers: { Accept: 'application/json', Authorization: `Bearer ${accessToken}` } });
+        if (response.status === 502) throw error('BYMA_BAD_GATEWAY', response.status);
         if (!response.ok) throw error('BYMA_GROUP_FAILED', response.status);
         const body = await response.json();
-        if (!Array.isArray(body.result)) throw error('BYMA_INVALID_RESPONSE');
+        if (body?.type === 'OOS') throw error('BYMA_OUT_OF_SERVICE', response.status);
+        if (!Array.isArray(body?.result)) throw error('BYMA_INVALID_RESPONSE');
         return body;
       };
       const primary = await fetchSettlement('0002');

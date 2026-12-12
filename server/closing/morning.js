@@ -366,14 +366,15 @@ function result(snapshot, publicationStatus, log) {
   const { economicStatus: status, informationDate, valuationDate, morningBuildId: buildId } = snapshot;
   log({ event: 'morning_valuation_saved', status, informationDate, valuationDate, publicationStatus, buildId,
     missing: (snapshot.missing ?? []).map(({ ticker, reasons }) => ({ ticker, reasons })), groupErrors: snapshot.groupErrors ?? {} });
-  return { status, publicationStatus, stage: publicationStatus, informationDate, valuationDate, buildId,
+  return { status, publicationStatus, stage: snapshot.phase ?? publicationStatus,
+    missingCount: snapshot.missing?.length ?? 0, informationDate, valuationDate, buildId,
     prices: snapshot.priceObservations.length, brokers: snapshot.brokers.length, mep: snapshot.rates.mep,
     snapshot: { date: snapshot.date, totalUsd: snapshot.totals.netUsd, brokers: snapshot.brokers.map((b) => b.brokerId),
       mep: snapshot.rates.mep, pricesUsed: snapshot.priceObservations.length, source: snapshot.source,
       policyVersion: snapshot.policyVersion, capturedAt: snapshot.capturedAt, valuationScope: snapshot.valuationScope } };
 }
 
-export async function runMorning({ informationDate, store, byma, loadPositions,
+export async function runMorning({ informationDate, store, byma, loadPositions, prepareOnly = false,
   now = () => new Date().toISOString(), log = (entry) => console.info(JSON.stringify(entry)) }) {
   const capturedAt = now();
   const day = classifyBymaDate(informationDate);
@@ -404,6 +405,9 @@ export async function runMorning({ informationDate, store, byma, loadPositions,
     verifyExisting(existing.data, valuationDate, informationDate);
     if (existing.data.isComplete) return result(existing.data, 'NOOP', log);
   }
+  // Before Snapshot opens, preserve the original holdings without manufacturing
+  // a provider failure or replacing a partial valuation from another attempt.
+  if (prepareOnly) return result(existing.data, created ? 'PREPARED' : 'NOOP', log);
   const entries = await Promise.all(Object.keys(GROUPS).map(async (group) => {
     try {
       const options = GROUPS[group].type === 'fixed_income' ? { fallbackSettlement: '0001' } : undefined;

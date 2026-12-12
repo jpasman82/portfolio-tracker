@@ -6,8 +6,12 @@ import { createRestStore, publicError } from './repository.js';
 
 export const MORNING_ROUTE = '/api/portfolio-snapshot-morning';
 export const MORNING_CRON = Object.freeze({
-  schedules: Object.freeze(['0 11 * * 1-5', '0 12 * * 1-5', '0 13 * * 1-5']),
+  schedules: Object.freeze(['0 11 * * 1-5', '0 12 * * 1-5', '0 13 * * 1-5',
+    '0 15 * * 1-5', '0 19 * * 1-5', '0 22 * * 1-5']),
   startART: '08:00',
+  quotesFromART: '09:40',
+  quotesUntilART: '21:00',
+  lastAttemptART: '19:00',
 });
 
 const header = (req, name) => req.headers?.[name] ?? req.headers?.[name.toLowerCase()];
@@ -25,7 +29,7 @@ export function authorizeMorningCron(req, env = process.env,
   return fallback;
 }
 
-export function morningWindowReason(capturedAt) {
+function morningClock(capturedAt) {
   if (typeof capturedAt !== 'string' || !Number.isFinite(Date.parse(capturedAt))) return 'INVALID_CAPTURE_TIME';
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
     timeZone: 'America/Argentina/Buenos_Aires',
@@ -33,9 +37,13 @@ export function morningWindowReason(capturedAt) {
     minute: '2-digit',
     hourCycle: 'h23',
   }).formatToParts(new Date(capturedAt)).map((part) => [part.type, part.value]));
-  // The cron starts exactly at the internal cutoff. Delayed same-day execution
-  // remains safe because BYMA previous_close is the reference price, not trade.
-  return `${parts.hour}:${parts.minute}` < MORNING_CRON.startART ? 'BEFORE_MORNING_CUTOFF' : null;
+  return `${parts.hour}:${parts.minute}`;
+}
+
+export function morningWindowReason(capturedAt) {
+  const time = morningClock(capturedAt);
+  if (time === 'INVALID_CAPTURE_TIME') return time;
+  return time < MORNING_CRON.startART ? 'BEFORE_MORNING_CUTOFF' : null;
 }
 
 export async function handleMorning(req, res) {
@@ -59,13 +67,20 @@ export async function handleMorning(req, res) {
 
   try {
     const store = createRestStore({ projectId: getServiceAccount().projectId, getToken: getGoogleAccessToken });
+    const time = morningClock(capturedAt);
+    const prepareOnly = time < MORNING_CRON.quotesFromART || time >= MORNING_CRON.quotesUntilART;
     const state = await runMorning({
+      prepareOnly,
       informationDate,
       store,
       byma: createBymaClient(),
       loadPositions: () => store.list(VALUATION_SCOPE.collection),
       now: () => capturedAt,
     });
+    if (time >= MORNING_CRON.lastAttemptART && state.status !== 'COMPLETE') {
+      console.error(JSON.stringify({ event: 'morning_close_unresolved', informationDate,
+        valuationDate: state.valuationDate, status: state.status, missingCount: state.missingCount }));
+    }
     return res.status(200).json({ ok: true, ...state });
   } catch (error) {
     console.error(JSON.stringify({ event: 'morning_valuation_failed', informationDate,

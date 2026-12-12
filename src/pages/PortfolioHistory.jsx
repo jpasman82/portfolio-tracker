@@ -203,7 +203,7 @@ export default function PortfolioHistory() {
           <>
             <div className="grid sm:grid-cols-3 gap-3 mb-4">
               <div className="bg-[#122329] border border-teal-400/15 rounded-xl p-4">
-                <div className="font-mono text-[11px] tracking-[0.18em] uppercase text-[#5B8A8A] mb-1">{summary.last.isComplete === false ? 'Valor parcial' : 'Valor actual'}</div>
+                <div className="font-mono text-[11px] tracking-[0.18em] uppercase text-[#5B8A8A] mb-1">{summary.last.phase === 'AWAITING_QUOTES' ? 'Esperando precios' : summary.last.isComplete === false ? 'Valor parcial' : 'Valor actual'}</div>
                 <div className="text-2xl font-black text-teal-400">{fmtUSD(summary.last.totals?.netUsd)}</div>
                 <div className="font-mono text-[12px] text-[#A8C8C8] mt-1">{fmtARS(summary.last.totals?.netArs)}</div>
               </div>
@@ -251,7 +251,8 @@ export default function PortfolioHistory() {
                 <div key={row.id || row.date} className="grid grid-cols-[1fr_auto] sm:grid-cols-[140px_1fr_1fr_100px] gap-3 items-center px-4 py-3 border-b border-teal-400/5 last:border-b-0">
                   <div className="font-mono text-[13px] font-bold text-[#F0FAFA]">{row.date}
                     {row.isComplete === false && <div className="text-xs text-amber-300">
-                      Cierre parcial{row.missing?.length ? ' · falta ' + [...new Set(row.missing.map((item) => item.ticker))].join(', ') : ''}
+                      {row.phase === 'AWAITING_QUOTES' ? 'Posiciones guardadas · Esperando precios' : 'Cierre parcial'}
+                      {row.phase !== 'AWAITING_QUOTES' && row.missing?.length ? ' · falta ' + [...new Set(row.missing.map((item) => item.ticker))].join(', ') : ''}
                       {row.fallbackPrices?.length > 0 && <div>Precios de referencia: {row.fallbackPrices.map((q) => q.providerSymbol + ' (observado el ' + q.providerDate + ')').join(', ')}</div>}
                     </div>}
                   </div>

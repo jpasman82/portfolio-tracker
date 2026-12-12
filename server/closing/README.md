@@ -12,8 +12,13 @@ morning job never writes `brokerPositions`.
 
 ## Production flow
 
-Vercel schedules `GET /api/portfolio-snapshot-morning` at 08:00, 09:00
-and 10:00 ART on weekdays. The earliest allowed invocation is 08:00 ART.
+Vercel schedules `GET /api/portfolio-snapshot-morning` in the 08, 09, 10,
+12, 16 and 19 ART hours on weekdays. Each schedule has its own daily entry.
+The first two windows protect the holdings before trading. Before 09:40 ART
+and from 21:00 ART the handler only prepares or reads the daily document.
+Between those times it also requests Snapshot if the close remains incomplete.
+The 19 ART attempt logs `morning_close_unresolved` for unresolved days.
+This log does not send a notification. The earliest allowed invocation is 08:00 ART.
 The versioned calendar determines the preceding session.
 
 The first invocation creates `portfolioDailySnapshots/{valuationDate}` with

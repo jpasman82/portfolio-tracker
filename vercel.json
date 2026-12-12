@@ -19,6 +19,18 @@
     {
       "path": "/api/portfolio-snapshot-morning",
       "schedule": "0 13 * * 1-5"
+    },
+    {
+      "path": "/api/portfolio-snapshot-morning",
+      "schedule": "0 15 * * 1-5"
+    },
+    {
+      "path": "/api/portfolio-snapshot-morning",
+      "schedule": "0 19 * * 1-5"
+    },
+    {
+      "path": "/api/portfolio-snapshot-morning",
+      "schedule": "0 22 * * 1-5"
     }
   ],
   "rewrites": [

@@ -39,3 +39,14 @@ describe('BYMA morning settlement fallback', () => {
   });
 
 });
+
+it.each([
+  [response({ type: 'OOS', status: 200 }), 'BYMA_OUT_OF_SERVICE'],
+  [{ ok: false, status: 502 }, 'BYMA_BAD_GATEWAY'],
+])('classifies provider failures without reading them as prices', async (reply, code) => {
+  const client = createBymaClient({
+    env: { BYMA_CLIENT_ID: 'test', BYMA_CLIENT_SECRET: 'test' },
+    fetchImpl: async url => url.endsWith('/oauth/token/') ? response({ access_token: 'test' }) : reply,
+  });
+  await expect(client.fetchGroup('acciones')).rejects.toMatchObject({ code });
+});
