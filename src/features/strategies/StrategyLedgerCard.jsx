@@ -1,3 +1,4 @@
+import StrategyPriceSource from './StrategyPriceSource';
 import { benchmarkValuationDate } from './strategyBenchmark';
 import { Link } from 'react-router-dom';
 import { strategyMetrics, formatStrategyAmount } from './strategyUi';
@@ -36,6 +37,7 @@ export default function StrategyLedgerCard({ strategy }) {
       <article className={`bg-[#122329] border border-teal-400/15 rounded-2xl p-5 hover:border-teal-400/35 ${strategy.isClosed ? 'opacity-60' : ''}`}>
         <h3 className="text-lg font-bold text-[#F0FAFA]">{strategy.eventName}</h3>
         <p className="text-xs text-[#A8C8C8] mt-2">{strategy.tradeDate} · {strategy.isClosed ? 'Cerrada' : 'Activa'} · {strategy.ledgerActiveCount ?? 0} operaciones</p>
+        <StrategyPriceSource strategy={strategy} />
         {error ? <p role="alert" className="text-red-300 text-sm mt-3">No se pudo calcular el saldo: {error}</p> : (
           <>
             <div className="grid grid-cols-2 gap-3 mt-4 bg-[#0C1518] rounded-xl p-3 text-sm">

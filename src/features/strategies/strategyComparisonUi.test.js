@@ -44,3 +44,19 @@ describe('strategy summary comparisons', () => {
     expect(render(strategy)).toContain('Falta el dólar de la fecha');
   });
 });
+
+it('shows the stored valuation and its Argentine timestamp before quotes arrive', () => {
+  const saved = {
+    ...fixture(),
+    priceHistory: [{ timestampIso: '2026-12-11T19:15:00.000Z' }],
+  };
+  const markup = render(saved);
+  expect(markup).toContain('Datos guardados');
+  expect(markup).toContain('16:15');
+  expect(markup).toContain('USD 100');
+  expect(render({ ...saved, isClosed: true })).not.toContain('Datos guardados');
+  const refreshed = render({ ...saved, quoteTime: Date.parse('2026-12-11T20:30:00Z') });
+  expect(refreshed).toContain('Consulta BYMA');
+  expect(refreshed).toContain('17:30');
+  expect(refreshed).not.toContain('Datos guardados');
+});

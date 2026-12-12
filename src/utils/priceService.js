@@ -14,6 +14,7 @@ let pricesInFlight = null;
 let requestSession = null;
 let lastBatch = null;
 let lastFailure = false;
+let retryAfterFailure = 0;
 const MINUTE = 60_000;
 const listeners = new Set();
 
@@ -191,6 +192,9 @@ export function fetchAllPrices({ force = false } = {}) {
     if (requestSession === session) return pricesInFlight;
     return pricesInFlight.then(() => fetchAllPrices({ force }));
   }
+  // Avoid restarting all eight requests on every tab change during an outage.
+  if (!force && !lastBatch && lastFailure && requestSession === session
+      && now.getTime() < retryAfterFailure) return Promise.resolve(_precios);
   if (!force && !lastFailure && lastBatch?.session === session) {
     const age = now.getTime() - lastBatch.updatedAt;
     const closed = !esMercadoAbierto(now) && !lastBatch.partial;
@@ -237,6 +241,7 @@ async function loadPrices(started, session) {
 
   if (!Object.keys(prices).length) {
     lastFailure = true;
+    retryAfterFailure = Date.now() + 30_000;
     return _precios;
   }
 

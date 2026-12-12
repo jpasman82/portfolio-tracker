@@ -1,11 +1,12 @@
-﻿import { useState, useEffect } from 'react';
+﻿import { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import StrategyLedgerDetail from '../features/strategies/StrategyLedgerDetail';
 import StrategyLedgerActivation from '../features/strategies/StrategyLedgerActivation';
 import { saveLegacyStrategySnapshot } from '../features/strategies/strategyRepository';
-import { fetchAllPrices, getMepRate } from '../utils/priceService';
+import StrategyPriceSource from '../features/strategies/StrategyPriceSource';
+import { previousStrategyMarket, fetchStrategyMarketPrices, emptyStrategyMarket } from '../features/strategies/strategyMarketPrices';
 import { formatDecimals, formatInput, formatPrice, normalizeTypedInput, parseNum } from '../utils/numberFormat';
 
 const KICKER = "font-mono text-[12px] tracking-[0.22em] uppercase text-teal-400 flex items-center gap-1.5";
@@ -18,6 +19,10 @@ const BOX_READ_TEAL = "w-full px-3 bg-teal-400/5 border border-teal-400/20 round
 export default function EventDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const dirty = useRef(false);
+  const [edited, setEdited] = useState(false);
+  const [market, setMarket] = useState(emptyStrategyMarket);
+  const markEdited = () => { dirty.current = true; setEdited(true); };
   const [event, setEvent] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadedId, setLoadedId] = useState(null);
@@ -47,41 +52,42 @@ export default function EventDetail() {
         if (docSnap.exists()) {
           const data = docSnap.data();
           if (data.ledgerOpening) { setEvent(data); return; }
-          let priceMap = {};
-          let mepRate = null;
-          if (!data.isClosed) {
-            try {
-              priceMap = await fetchAllPrices();
-              mepRate = getMepRate();
-            } catch (e) {
-              console.error('[EventDetail] BYMA prices:', e.message);
-            }
-          }
-          if (!active) return;
+          dirty.current = false;
+          setEdited(false);
           setEvent(data);
           setEventName(data.eventName);
-          const initUsd = mepRate || data.currentUsdRateFromDb || data.initialUsdRate || 1;
-          setCurrentUsdRate(formatDecimals(initUsd));
-          const assets = data.boughtAssetsFromDb || data.boughtAssets || [];
-          const formattedAssets = assets.map(a => ({
-            ...a,
-            quantity: a.quantity?.toString().replace('.', ',') || '',
-            priceAtTrade: formatPrice(a.priceAtTrade),
-            usdRateAtTrade: formatDecimals(a.usdRateAtTrade || data.initialUsdRate || initUsd)
-          }));
-          setCurrentAssets(formattedAssets);
-          const pB = {};
-          formattedAssets.forEach(a => {
-            const t = a.ticker?.toUpperCase().trim();
-            pB[a.ticker] = formatPrice(priceMap[t] ?? data.currentPricesFromDb?.[a.ticker] ?? a.priceAtTrade ?? 0);
-          });
-          setCurrentPrices(pB);
-          const pS = {};
-          (data.soldAssets || []).forEach(a => {
-            const t = a.ticker?.toUpperCase().trim();
-            pS[a.ticker] = formatPrice(priceMap[t] ?? data.soldCurrentPricesFromDb?.[a.ticker] ?? a.priceAtTrade ?? 0);
-          });
-          setSoldCurrentPrices(pS);
+          const display = (batch) => {
+            const { arsPrices: priceMap, mep: mepRate } = batch;
+            setMarket(batch);
+            const initUsd = mepRate || data.currentUsdRateFromDb || data.initialUsdRate || 1;
+            setCurrentUsdRate(formatDecimals(initUsd));
+            const assets = data.boughtAssetsFromDb || data.boughtAssets || [];
+            const formattedAssets = assets.map(a => ({
+              ...a,
+              quantity: a.quantity?.toString().replace('.', ',') || '',
+              priceAtTrade: formatPrice(a.priceAtTrade),
+              usdRateAtTrade: formatDecimals(a.usdRateAtTrade || data.initialUsdRate || initUsd)
+            }));
+            setCurrentAssets(formattedAssets);
+            const pB = {};
+            formattedAssets.forEach(a => {
+              const t = a.ticker?.toUpperCase().trim();
+              pB[a.ticker] = formatPrice(priceMap[t] ?? data.currentPricesFromDb?.[a.ticker] ?? a.priceAtTrade ?? 0);
+            });
+            setCurrentPrices(pB);
+            const pS = {};
+            (data.soldAssets || []).forEach(a => {
+              const t = a.ticker?.toUpperCase().trim();
+              pS[a.ticker] = formatPrice(priceMap[t] ?? data.soldCurrentPricesFromDb?.[a.ticker] ?? a.priceAtTrade ?? 0);
+            });
+            setSoldCurrentPrices(pS);
+          };
+          display(data.isClosed ? emptyStrategyMarket : previousStrategyMarket() ?? emptyStrategyMarket);
+          if (!data.isClosed) {
+            void fetchStrategyMarketPrices().then(market => {
+              if (active && !dirty.current && market.updatedAt) display(market);
+            }).catch(cause => { if (active) console.error('[EventDetail]', cause.message); });
+          }
         } else { setEvent(null); setLoadError('La estrategia no existe.'); }
       } catch (cause) { if (active) { setLoadError(cause.message); setEvent(null); } }
       finally { if (active) { setLoading(false); setLoadedId(id); } }
@@ -97,11 +103,13 @@ export default function EventDetail() {
   const handleRemoveAsset = (index) => setCurrentAssets(currentAssets.filter((_, i) => i !== index));
 
   const toggleEditStructure = () => {
+    markEdited();
     setIsEditingStructure(!isEditingStructure);
     if (isEditingStructure) setAdvancedEditIndex(null);
   };
 
   const save = async (closeValue) => {
+    markEdited();
     setSaving(true);
     const now = new Date();
     const timestamp = `${now.getDate().toString().padStart(2, '0')}/${(now.getMonth() + 1).toString().padStart(2, '0')} ${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
@@ -163,7 +171,7 @@ export default function EventDetail() {
   const historyReversed = [...(event.priceHistory || [])].reverse();
 
   return (
-    <div className="px-4 pt-6 max-w-[500px] mx-auto pb-32 font-[Space_Grotesk,system-ui,sans-serif] bg-[#080F12] min-h-screen relative overflow-hidden">
+    <div onChangeCapture={markEdited} className="px-4 pt-6 max-w-[500px] mx-auto pb-32 font-[Space_Grotesk,system-ui,sans-serif] bg-[#080F12] min-h-screen relative overflow-hidden">
       <div className="pointer-events-none absolute top-[-150px] right-[-200px] w-[600px] h-[500px] rounded-full bg-teal-400/[0.04] blur-[100px]" />
 
       {/* Back button */}
@@ -177,6 +185,7 @@ export default function EventDetail() {
         Volver a Estrategias
       </button>
 
+      <StrategyPriceSource strategy={event} quoteTime={market.updatedAt} livePrices={market.arsPrices} edited={edited} />
       {/* Event title */}
       <div className="mb-6 relative z-10">
         <input

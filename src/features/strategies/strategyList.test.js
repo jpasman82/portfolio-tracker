@@ -54,7 +54,7 @@ describe('strategy navigation', () => {
     const pending = loadStrategyEvents(stored);
     await vi.waitFor(() => expect(stored).toHaveBeenCalled());
     const recent = recentStrategyEvents();
-    expect(stored).toHaveBeenCalledWith(recent, true);
+    expect(stored).toHaveBeenCalledWith(recent);
     expect(recent[0].id).toBe('a');
     expect(recent[0].soldCurrentPricesFromByma).toBeUndefined();
     mock.market = market;
