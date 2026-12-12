@@ -48,9 +48,16 @@ describe('morning previous-close production route', () => {
     ['08:00', '2026-09-17T11:00:00Z'],
     ['08:59', '2026-09-17T11:59:59Z'],
     ['09:00', '2026-09-17T12:00:00Z'],
+    ['09:39', '2026-09-17T12:39:59Z'],
+    ['09:40', '2026-09-17T12:40:00Z'],
     ['09:59', '2026-09-17T12:59:59Z'],
     ['10:00', '2026-09-17T13:00:00Z'],
     ['10:59', '2026-09-17T13:59:59Z'],
+    ['12:59', '2026-09-17T15:59:59Z'],
+    ['16:59', '2026-09-17T19:59:59Z'],
+    ['19:59', '2026-09-17T22:59:59Z'],
+    ['20:59', '2026-09-17T23:59:59Z'],
+    ['21:00', '2026-09-18T00:00:00Z'],
   ])('accepts the full Hobby invocation hour at %s ART', async (_label, timestamp) => {
     vi.setSystemTime(new Date(timestamp));
     runMorning.mockResolvedValue(complete);
@@ -58,7 +65,8 @@ describe('morning previous-close production route', () => {
     await morningHandler(request(), res);
     expect(res.code).toBe(200);
     expect(res.body).toMatchObject({ ok: true, valuationDate: '2026-09-16' });
-    expect(runMorning).toHaveBeenCalledWith(expect.objectContaining({ informationDate: '2026-09-17' }));
+    expect(runMorning).toHaveBeenCalledWith(expect.objectContaining({ informationDate: '2026-09-17',
+      prepareOnly: _label < '09:40' || _label >= '21:00' }));
   });
 
   it('rejects execution before the 08:00 ART cutoff without reads or writes', async () => {
@@ -78,13 +86,27 @@ describe('morning previous-close production route', () => {
     expect(res.code).toBe(200);
   });
 
-  it('configures exactly three weekday retries at 08, 09 and 10 ART on the same route', () => {
-    const schedules = ['0 11 * * 1-5', '0 12 * * 1-5', '0 13 * * 1-5'];
+  it('keeps two early windows and four full quote windows on the same weekday route', () => {
+    const schedules = ['0 11 * * 1-5', '0 12 * * 1-5', '0 13 * * 1-5', '0 15 * * 1-5', '0 19 * * 1-5', '0 22 * * 1-5'];
     expect(vercelConfig.crons).toEqual(schedules.map((schedule) => ({ path: MORNING_ROUTE, schedule })));
-    expect(MORNING_CRON).toEqual({ schedules, startART: '08:00' });
+    expect(MORNING_CRON).toEqual({ schedules, startART: '08:00', quotesFromART: '09:40',
+      quotesUntilART: '21:00', lastAttemptART: '19:00' });
     expect(vercelConfig.crons.every(({ path }) => path === MORNING_ROUTE)).toBe(true);
-    expect(vercelConfig.crons.some(({ schedule }) => /\s(?:21|22|23)\s/.test(schedule))).toBe(false);
     expect(Object.keys(vercelConfig.functions)).toEqual(['api/portfolio-snapshot-morning.js']);
+  });
+
+  it('flags an unresolved final attempt without treating an early pending close as an outage', async () => {
+    const report = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      runMorning.mockResolvedValue({ ...complete, status: 'PARTIAL', missingCount: 3 });
+      await morningHandler(request(), response());
+      expect(report).not.toHaveBeenCalled();
+      vi.setSystemTime(new Date('2026-09-17T22:10:00Z'));
+      await morningHandler(request(), response());
+      expect(JSON.parse(report.mock.calls[0][0])).toMatchObject({
+        event: 'morning_close_unresolved', valuationDate: '2026-09-16', missingCount: 3,
+      });
+    } finally { report.mockRestore(); }
   });
 
   it('keeps valuation scoped exclusively to brokerPositions', () => {

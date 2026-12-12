@@ -316,6 +316,40 @@ describe('morning previous-close valuation', () => {
 
 describe('durable partial close and recovery', () => {
   const path = 'portfolioDailySnapshots/2026-11-26';
+  it('freezes once, survives a full outage and finishes from the original holdings later that day', async () => {
+    const store = new MemoryStore();
+    let reads = 0;
+    let requests = 0;
+    const attempt = (hour, prepareOnly, online) => runMorning({
+      informationDate: INFORMATION_DATE, store, prepareOnly,
+      now: () => INFORMATION_DATE + 'T' + hour + ':20:00Z',
+      loadPositions: async () => positions('GGAL', ++reads),
+      byma: { fetchGroup: async group => {
+        requests++;
+        if (!online) throw Object.assign(new Error(), { code: 'BYMA_BAD_GATEWAY' });
+        return responses()[group];
+      } }, log: () => {},
+    });
+    expect(await attempt(11, true)).toMatchObject({ stage: 'AWAITING_QUOTES', publicationStatus: 'PREPARED' });
+    const frozen = await store.get(path);
+    expect(await attempt(12, true)).toMatchObject({ publicationStatus: 'NOOP' });
+    expect(await store.get(path)).toEqual(frozen);
+    expect(requests).toBe(0);
+    expect((await attempt(13, false, false)).status).toBe('PARTIAL');
+    const partial = await store.get(path);
+    expect(partial.data.groupErrors.acciones).toBe('BYMA_BAD_GATEWAY');
+    expect((await attempt(15, false, false)).publicationStatus).toBe('NOOP');
+    expect((await attempt(19, false, true)).status).toBe('COMPLETE');
+    const completed = await store.get(path);
+    expect(completed.data).toMatchObject({ totals: { netArs: 100 }, capturedAt: frozen.data.capturedAt });
+    const calls = requests;
+    expect((await attempt(22, false, false)).publicationStatus).toBe('NOOP');
+    expect(requests).toBe(calls);
+    expect(reads).toBe(1);
+    expect(await store.get(path)).toEqual(completed);
+    expect(await store.list('portfolioDailySnapshots')).toHaveLength(1);
+  });
+
   it('saves frozen positions before BYMA, handles a full outage and resumes after positions change', async () => {
     const store = new MemoryStore();
     const result = await runMorning({ informationDate: INFORMATION_DATE, store, loadPositions: async () => positions(),

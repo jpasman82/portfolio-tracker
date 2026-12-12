@@ -89,3 +89,19 @@ it('upgrades a partial official snapshot with concurrent REST writers using the 
   expect(saved).toHaveLength(1);
   expect(saved[0].data).toMatchObject({ isComplete: true, totals: { netArs: 200 } });
 });
+
+it('preserves a pre-open reservation through an outage and a later recovery', async () => {
+  const pending = await runMorning({
+    informationDate: INFORMATION_DATE, store, prepareOnly: true,
+    loadPositions: async () => structuredClone(positions),
+    now: () => '2026-09-17T11:15:00Z', log: () => {},
+  });
+  expect(pending.stage).toBe('AWAITING_QUOTES');
+  expect((await execute({})).status).toBe('PARTIAL');
+  expect((await execute()).status).toBe('COMPLETE');
+  const saved = await store.list('portfolioDailySnapshots');
+  expect(saved).toHaveLength(1);
+  expect(saved[0].data).toMatchObject({
+    capturedAt: '2026-09-17T11:15:00Z', valuationDate: '2026-09-16', totals: { netArs: 200 },
+  });
+});
