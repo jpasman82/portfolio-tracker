@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { db, auth } from '../../firebase/config';
 import { parseNum } from '../../utils/numberFormat';
 import { createStrategyRepository } from './strategyRepository';
-import { fetchStrategyMarketPrices, strategyLivePrices } from './strategyMarketPrices';
+import StrategyPriceSource from './StrategyPriceSource';
+import { emptyStrategyMarket, previousStrategyMarket, fetchStrategyMarketPrices, strategyLivePrices } from './strategyMarketPrices';
 import { StrategyDecimal as D, positionKey } from './strategyModel';
 import { formatStrategyAmount, parseStrategyAmount, positionPerformance, strategyMetrics, strategyQuote } from './strategyUi';
 import { benchmarkPosition } from './strategyBenchmark';
@@ -70,32 +71,46 @@ export default function StrategyLedgerDetail({ strategyId }) {
   const [saving, setSaving] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
+  const version = useRef(0);
+  const [edited, setEdited] = useState(false);
+  const [quoteTime, setQuoteTime] = useState(null);
+
   const applyData = useCallback((next, market) => {
     const drafts = quoteDrafts(next, market);
+    setQuoteTime(market.updatedAt);
+    setEdited(false);
     setLedger(next); setPrices(drafts.prices); setSoldPrices(drafts.soldPrices); setInitialPrices(drafts.initialPrices); setInitialEstimated(drafts.initialEstimated); setEstimated(drafts.estimated);
     setName(next.strategy.eventName ?? '');
     setUsdRate(localized((!next.strategy.isClosed ? market.mep : null) || next.strategy.currentUsdRateFromDb || next.strategy.initialUsdRate || 1));
   }, []);
   useEffect(() => {
-    let active = true;
-    Promise.all([repository.load(strategyId), fetchStrategyMarketPrices()])
-      .then(([next, market]) => { if (active) applyData(next, market); })
-      .catch(cause => { if (active) setError(cause.message); });
-    return () => { active = false; };
+    const request = ++version.current;
+    async function open() {
+      const next = await repository.load(strategyId);
+      if (request !== version.current) return;
+      applyData(next, previousStrategyMarket() ?? emptyStrategyMarket);
+      if (next.strategy.isClosed) return;
+      const market = await fetchStrategyMarketPrices();
+      if (request === version.current && market.updatedAt) applyData(next, market);
+    }
+    open().catch(cause => { if (request === version.current) setError(cause.message); });
+    return () => { version.current += 1; };
   }, [strategyId, applyData]);
 
   async function refresh(force = false) {
+    const request = ++version.current;
     setRefreshing(true);
     setError('');
     try {
       const [next, market] = await Promise.all([repository.load(strategyId), fetchStrategyMarketPrices({ force })]);
-      applyData(next, market);
+      if (request === version.current) applyData(next, market);
     } catch (cause) { setError(cause.message); }
     finally { setRefreshing(false); }
   }
 
   async function addOperation(operation, expectedRevision) {
     if (!auth.currentUser) throw new Error('Iniciá sesión nuevamente para guardar.');
+    version.current += 1;
     setSaving(true);
     try {
       await repository.addOperation(strategyId, operation, expectedRevision, auth.currentUser.uid);
@@ -105,6 +120,7 @@ export default function StrategyLedgerDetail({ strategyId }) {
   }
   async function cancelOperation(operationId, reason, expectedRevision) {
     if (!auth.currentUser) throw new Error('Iniciá sesión nuevamente para guardar.');
+    version.current += 1;
     setSaving(true);
     try {
       await repository.cancelOperation(strategyId, operationId, reason, expectedRevision, auth.currentUser.uid);
@@ -129,6 +145,7 @@ export default function StrategyLedgerDetail({ strategyId }) {
     } catch (cause) { calculationError = cause.message; }
   }
   async function saveSettings(isClosed) {
+    version.current += 1;
     setSaving(true); setError(''); setNotice('');
     try {
       await repository.saveSettings(strategyId, { eventName: name, prices: canonicalPrices, soldPrices: canonicalSoldPrices, initialPrices: canonicalInitialPrices, usdRate: canonicalRate, isClosed }, ledger.strategy.ledgerRevision);
@@ -144,13 +161,14 @@ export default function StrategyLedgerDetail({ strategyId }) {
   const direction = value => value == null ? '' : new D(value).isNegative() ? '↓' : new D(value).isZero() ? '→' : '↑';
 
   return (
-    <main className="px-4 pt-6 max-w-[500px] mx-auto pb-32 font-[Space_Grotesk,system-ui,sans-serif] bg-[#080F12] min-h-screen text-[#A8C8C8]">
+    <main onChangeCapture={() => { version.current += 1; setEdited(true); }} className="px-4 pt-6 max-w-[500px] mx-auto pb-32 font-[Space_Grotesk,system-ui,sans-serif] bg-[#080F12] min-h-screen text-[#A8C8C8]">
       <div className="flex justify-between mb-5 gap-3">
         <button type="button" onClick={() => navigate('/rotaciones')} className="text-sm text-teal-300">← Estrategias</button>
         <button type="button" onClick={() => refresh(true)} disabled={refreshing || saving} className="text-sm text-teal-300 disabled:opacity-50">{refreshing ? 'Actualizando...' : 'Actualizar'}</button>
       </div>
       <h1 className="text-2xl text-[#F0FAFA] font-bold">{strategy.eventName}</h1>
       <p className="text-xs mt-2 mb-4">Iniciada: {strategy.tradeDate}{strategy.isClosed ? ' · Cerrada' : ' · Activa'}</p>
+      <StrategyPriceSource strategy={strategy} quoteTime={quoteTime} edited={edited} />
       <div className="flex gap-2 mb-4">{['ARS', 'USD'].map(currency => <button type="button" key={currency} aria-pressed={currency === viewCurrency} onClick={() => setViewCurrency(currency)} className={`px-4 py-2 rounded-lg ${currency === viewCurrency ? 'bg-teal-400/15 text-teal-300' : 'bg-[#0C1518]'}`}>{currency}</button>)}</div>
       {error && <p role="alert" className="text-red-300 text-sm mb-4">{error}</p>}
       {notice && <p role="status" className="text-teal-300 text-sm mb-4">{notice}</p>}

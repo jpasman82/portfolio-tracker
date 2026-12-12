@@ -30,7 +30,7 @@ export async function loadStrategyEvents(onStoredEvents, force) {
   const { rotations } = await list.read({ force: true });
   if (onStoredEvents) {
     const previous = previousStrategyMarket();
-    onStoredEvents(previous ? valueStrategies(rotations, previous) : rotations, !previous);
+    onStoredEvents(previous ? valueStrategies(rotations, previous) : rotations);
   }
   return valueStrategies(rotations, await marketRequest);
 }
@@ -56,7 +56,7 @@ function valueStrategies(rotations, market) {
       if (ticker && market.arsPrices[ticker] !== undefined) soldCurrentPricesFromByma[ticker] = market.arsPrices[ticker];
     });
     return {
-      ...rotation, currentPricesFromByma, soldCurrentPricesFromByma, initialPortfolioPricesFromByma,
+      ...rotation, quoteTime: market.updatedAt, currentPricesFromByma, soldCurrentPricesFromByma, initialPortfolioPricesFromByma,
       currentUsdRateFromByma: market.mep || rotation.currentUsdRateFromDb || rotation.initialUsdRate || 1,
     };
   });

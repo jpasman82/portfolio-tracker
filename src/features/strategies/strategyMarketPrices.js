@@ -1,25 +1,27 @@
 import { fetchPreciosYDolares, getPriceRows, getPreviousQuotes } from '../../utils/priceService.js';
 import { StrategyDecimal, positionKey } from './strategyModel.js';
 
-function strategyMarket(arsPrices, mep, rows) {
+function strategyMarket(arsPrices, mep, rows, updatedAt) {
   const cedearPrices = Object.fromEntries(rows
     .filter(row => row.type === 'CEDEAR')
     .map(row => [row.ticker, row.priceArs]));
   const rate = Number(mep);
-  return { arsPrices, cedearPrices, mep: Number.isFinite(rate) && rate > 0 ? rate : null };
+  return { arsPrices, cedearPrices, updatedAt, mep: Number.isFinite(rate) && rate > 0 ? rate : null };
 }
+
+export const emptyStrategyMarket = { arsPrices: {}, cedearPrices: {}, mep: null };
 
 export function previousStrategyMarket() {
   const previous = getPreviousQuotes();
-  return previous && strategyMarket(previous.prices, previous.mep, previous.rows);
+  return previous && strategyMarket(previous.prices, previous.mep, previous.rows, previous.updatedAt);
 }
 
 export async function fetchStrategyMarketPrices(options) {
   try {
     const { precios, mep } = await fetchPreciosYDolares(options);
-    return strategyMarket(precios, mep, getPriceRows());
+    return strategyMarket(precios, mep, getPriceRows(), getPreviousQuotes()?.updatedAt);
   } catch {
-    return { arsPrices: {}, cedearPrices: {}, mep: null };
+    return previousStrategyMarket() ?? emptyStrategyMarket;
   }
 }
 

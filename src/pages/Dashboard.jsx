@@ -5,7 +5,7 @@ import { deleteLegacyStrategy } from '../features/strategies/strategyRepository'
 import { Link } from 'react-router-dom';
 import LogoutButton from '../components/LogoutButton';
 import { loadStrategyEvents, recentStrategyEvents } from '../features/strategies/strategyList';
-import { getPreviousQuotes } from '../utils/priceService';
+import StrategyPriceSource from '../features/strategies/StrategyPriceSource';
 import { parseNum } from '../utils/numberFormat';
 import { esDespuesDelCierre, esMercadoAbierto, fechaMercadoKey } from '../utils/marketHours';
 
@@ -20,9 +20,6 @@ export default function Dashboard() {
   const [events, setEvents] = useState(recentStrategyEvents);
   const [loadError, setLoadError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
-  const [waitingForFirstQuotes, setWaitingForFirstQuotes] = useState(
-    () => Boolean(events && !getPreviousQuotes()),
-  );
   const [mercadoAbierto, setMercadoAbierto] = useState(() => esMercadoAbierto());
   const revision = useRef(0);
   const refreshingRef = useRef(false);
@@ -36,10 +33,9 @@ export default function Dashboard() {
     setRefreshing(true);
     setLoadError('');
     try {
-      const data = await loadStrategyEvents(initial ? (storedEvents, waiting) => {
+      const data = await loadStrategyEvents(initial ? (storedEvents) => {
         if (!mountedRef.current || version !== revision.current) return;
         setEvents(storedEvents);
-        setWaitingForFirstQuotes(waiting);
       } : undefined, force);
       if (mountedRef.current && version === revision.current) {
         setEvents(data);
@@ -53,7 +49,6 @@ export default function Dashboard() {
     } finally {
       refreshingRef.current = false;
       if (mountedRef.current) {
-        if (initial) setWaitingForFirstQuotes(false);
         setRefreshing(false);
       }
     }
@@ -157,21 +152,13 @@ export default function Dashboard() {
       </div>
 
       {loadError && <p role="alert" className="text-red-300 text-sm mb-4">No se pudieron cargar las estrategias: {loadError}</p>}
-      {waitingForFirstQuotes && events.some(event => !event.isClosed) && (
+      {refreshing && events.some(event => !event.isClosed) && (
         <p role="status" className="text-teal-300 text-sm mb-4">Actualizando cotizaciones de las estrategias abiertas…</p>
       )}
 
       {/* Events list */}
       <div className="flex flex-col gap-4 relative z-10">
         {events.map(event => {
-          if (waitingForFirstQuotes && !event.isClosed) {
-            return (
-              <Link key={event.id} to={`/evento/${event.id}`} className="block bg-[#122329] border border-teal-400/10 rounded-2xl p-5">
-                <h3 className="text-lg font-bold text-[#F0FAFA]">{event.eventName}</h3>
-                <span className="text-sm text-[#A8C8C8]">{event.tradeDate}</span>
-              </Link>
-            );
-          }
           if (event.ledgerOpening) return <StrategyLedgerCard key={event.id} strategy={event} />;
           const soldAssets = event.soldAssets || [];
           const boughtAssets = event.boughtAssetsFromDb || event.boughtAssets || [];
@@ -223,6 +210,7 @@ export default function Dashboard() {
                     )}
                   </div>
 
+                  <StrategyPriceSource strategy={event} />
                   <div className="grid grid-cols-2 gap-3 bg-[#0C1518] border border-teal-400/10 p-3 rounded-xl">
                     <div>
                       <div className="font-mono text-[11px] tracking-[0.22em] uppercase text-teal-400/70 mb-1">Valor Actual</div>

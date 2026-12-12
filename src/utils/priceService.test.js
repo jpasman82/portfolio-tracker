@@ -193,3 +193,21 @@ it('marks incomplete responses and retries them after a minute even after close'
   expect(mocks.bymaGet).toHaveBeenCalledTimes(16);
   expect(getQuoteStatus().partial).toBe(false);
 });
+
+it('backs off on an empty first batch without blocking manual refresh or later recovery', async () => {
+  const provider = mocks.bymaGet.getMockImplementation();
+  mocks.bymaGet.mockRejectedValue(new Error('502'));
+  await settlePrices();
+  const count = mocks.bymaGet.mock.calls.length;
+  expect(count).toBeGreaterThan(0);
+  await settlePrices();
+  expect(mocks.bymaGet).toHaveBeenCalledTimes(count);
+  const manual = fetchAllPrices({ force: true });
+  await vi.runAllTimersAsync();
+  await manual;
+  expect(mocks.bymaGet).toHaveBeenCalledTimes(count * 2);
+  mocks.bymaGet.mockImplementation(provider);
+  vi.advanceTimersByTime(30_000);
+  await settlePrices();
+  expect(getQuoteStatus().failed).toBe(false);
+});
