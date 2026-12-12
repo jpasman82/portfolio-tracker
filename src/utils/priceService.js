@@ -1,5 +1,6 @@
 // src/utils/priceService.js
 
+import { marketBook, mergeBooks, validPrice } from '../../shared/marketBook.js';
 import { bymaGet } from './bymaService';
 import { esMercadoAbierto, esDespuesDelCierre, fechaMercadoKey } from './marketHours';
 
@@ -13,6 +14,48 @@ let _usdBondSymbols = new Set();
 let pricesInFlight = null;
 let requestSession = null;
 let lastBatch = null;
+let savedBook;
+let sessionId = 0;
+let backupPending;
+const storageKey = 'byma-market-v1';
+const argentinaClock = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'America/Argentina/Buenos_Aires', hourCycle: 'h23', hour: '2-digit', minute: '2-digit',
+});
+export function bymaAvailable(date) {
+  const clock = argentinaClock.format(date);
+  return clock >= '09:40' && clock < '21:00';
+}
+
+export function clearQuoteSession() {
+  sessionId++;
+  savedBook = lastBatch = pricesInFlight = backupPending = requestSession = null;
+  lastFailure = false;
+  _precios = {};
+  _priceMeta = {};
+  _priceRows = [];
+  _mep = _cable = null;
+  _usdBondSymbols = new Set();
+  notifyQuotes();
+}
+
+export function prepareQuotes() {
+  if (backupPending) return backupPending;
+  if (typeof window === 'undefined' || (lastBatch && (Date.now() - lastBatch.checked < MINUTE || (!lastBatch.backup && bymaAvailable(new Date()))))) return Promise.resolve();
+  const id = sessionId;
+  try {
+    const local = mergeBooks([JSON.parse(localStorage.getItem(storageKey))]);
+    if (local.at && !lastBatch) publish(local, { backup: true });
+  } catch { /* Storage can be unavailable. */ }
+  backupPending = import('./quoteBackup').then(module => module.readQuoteBackup()).then(book => {
+    if (id !== sessionId || (lastBatch && !lastBatch.backup && bymaAvailable(new Date()))) return;
+    const merged = mergeBooks([book, savedBook]);
+    if (merged.at) publish(merged, { backup: true });
+  }).catch(() => {}).finally(() => {
+    if (id === sessionId) backupPending = null;
+  });
+  return backupPending;
+}
+
 let lastFailure = false;
 let retryAfterFailure = 0;
 const MINUTE = 60_000;
@@ -36,23 +79,29 @@ export function getQuoteStatus() {
   return {
     updatedAt: lastBatch?.updatedAt ?? null,
     failed: lastFailure,
+    backup: Boolean(lastBatch && (lastBatch.backup || lastFailure || !bymaAvailable(new Date()))),
+    mepAt: savedBook?.mep?.at,
     partial: lastBatch?.partial ?? false,
   };
 }
 
 export function getPreviousQuotes() {
   if (!lastBatch) return null;
-  return { prices: _precios, rows: _priceRows, mep: _mep, cable: _cable, updatedAt: lastBatch.updatedAt };
+  return { backup: lastBatch.backup || lastFailure || !bymaAvailable(new Date()), prices: _precios, rows: _priceRows, mep: _mep, cable: _cable, updatedAt: lastBatch.updatedAt };
 }
 
 export function quoteNotice() {
-  if (!lastFailure && !lastBatch?.partial && !pricesInFlight) return '';
+  if (!lastFailure && !lastBatch?.partial && !pricesInFlight && !lastBatch?.backup && bymaAvailable(new Date())) return '';
   const time = lastBatch && new Date(lastBatch.updatedAt).toLocaleString('es-AR', {
-    day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
+    timeZone: 'America/Argentina/Buenos_Aires', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
   });
+  if (!bymaAvailable(new Date()) && (time || lastFailure)) return time
+    ? `BYMA fuera de horario · Referencias guardadas hasta el ${time} (AR)`
+    : 'BYMA fuera de horario · Sin cotizaciones guardadas.';
+  if (lastBatch?.backup && time && !lastFailure) return `Referencias guardadas hasta el ${time} (AR)`;
   if (lastFailure) return time ? `Falló la actualización de BYMA. Cotizaciones del ${time}.` : 'Cotizaciones de BYMA no disponibles.';
   if (pricesInFlight) return time ? `Actualizando BYMA. Cotizaciones del ${time}.` : '';
-  return 'BYMA devolvió cotizaciones parciales.';
+  return lastBatch?.partial ? 'Cotizaciones parciales · Se conservan referencias anteriores.' : '';
 }
 
 const pause = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -94,15 +143,6 @@ function referencePrice(item, marketOpen) {
   return closing || previousClose || trade || bestPurchase;
 }
 
-function toMap(items = [], marketOpen) {
-  const map = {};
-  for (const item of items) {
-    const price = referencePrice(item, marketOpen);
-    if (item.symbol && price > 0) map[item.symbol] = price;
-  }
-  return map;
-}
-
 function toMetaMap(items = [], marketOpen) {
   const map = {};
   for (const item of items) {
@@ -124,7 +164,7 @@ function toDollarMetaMap(meta = {}, currentFx, previousFx) {
   const map = {};
   for (const [symbol, item] of Object.entries(meta)) {
     const priceUsd = currentFx ? item.price / currentFx : null;
-    const previousCloseUsd = previousFx && item.previousClose ? item.previousClose / previousFx : null;
+    const previousCloseUsd = previousFx && item.at === savedBook.mep?.at && item.previousClose ? item.previousClose / previousFx : null;
     const hasUsdComparison = priceUsd !== null && previousCloseUsd !== null;
 
     map[symbol] = {
@@ -143,6 +183,7 @@ function toPriceRows(meta = {}, type, market = 'USD') {
   return Object.entries(meta)
     .map(([ticker, item]) => ({
       ticker,
+      updatedAt: item.at,
       type,
       market,
       priceUsd: item.priceUsd === undefined ? item.price : item.priceUsd,
@@ -169,16 +210,15 @@ async function fetchMap(endpoint, marketOpen) {
       return request();
     });
     const items = data?.result ?? [];
-    return { prices: toMap(items, marketOpen), meta: toMetaMap(items, marketOpen) };
+    return { meta: toMetaMap(items, marketOpen) };
   } catch (err) {
     console.error(`[priceService] Error en ${endpoint}:`, err.message);
-    return { prices: {}, meta: {}, failed: true };
+    return { meta: {}, failed: true };
   }
 }
 
 function mergeQuoteData(primary, fallback) {
   return {
-    prices: { ...fallback.prices, ...primary.prices },
     meta: { ...fallback.meta, ...primary.meta },
   };
 }
@@ -188,12 +228,20 @@ function mergeQuoteData(primary, fallback) {
 export function fetchAllPrices({ force = false } = {}) {
   const now = new Date();
   const session = marketSession(now);
+  const backup = prepareQuotes();
+  if (!bymaAvailable(now)) {
+    return backup.then(() => {
+      lastFailure = !lastBatch;
+      notifyQuotes();
+      return _precios;
+    });
+  }
   if (pricesInFlight) {
     if (requestSession === session) return pricesInFlight;
     return pricesInFlight.then(() => fetchAllPrices({ force }));
   }
   // Avoid restarting all eight requests on every tab change during an outage.
-  if (!force && !lastBatch && lastFailure && requestSession === session
+  if (!force && (!lastBatch || lastBatch.backup) && lastFailure && requestSession === session
       && now.getTime() < retryAfterFailure) return Promise.resolve(_precios);
   if (!force && !lastFailure && lastBatch?.session === session) {
     const age = now.getTime() - lastBatch.updatedAt;
@@ -202,7 +250,9 @@ export function fetchAllPrices({ force = false } = {}) {
   }
 
   requestSession = session;
-  pricesInFlight = loadPrices(now, session).finally(() => {
+  const id = sessionId;
+  pricesInFlight = loadPrices(now, session, backup, id).finally(() => {
+    if (sessionId !== id) return;
     pricesInFlight = null;
     notifyQuotes();
   });
@@ -210,7 +260,7 @@ export function fetchAllPrices({ force = false } = {}) {
   return pricesInFlight;
 }
 
-async function loadPrices(started, session) {
+async function loadPrices(started, session, backup, id) {
   const marketOpen = esMercadoAbierto(started);
   const quotes = {};
   // Fetch the main settlement for all groups before spending requests on fallbacks.
@@ -223,67 +273,18 @@ async function loadPrices(started, session) {
   const bonosUSDData = mergeQuoteData(quotes.bonosUSD, quotes.bonosUSD0001);
   const bonosEXTData = mergeQuoteData(quotes.bonosEXT, quotes.bonosEXT0001);
 
-  const arsMap = bonosARSData.prices;
-  const usdMap = bonosUSDData.prices;
-  const extMap = bonosEXTData.prices;
-  const usdBondSymbols = new Set([
-    ...Object.keys(usdMap),
-    ...Object.keys(extMap),
-  ]);
-
-  const prices = {
-    ...accionesData.prices,
-    ...cedearsData.prices,
-    ...arsMap,
-    ...usdMap,
-    ...extMap,
-  };
-
-  if (!Object.keys(prices).length) {
+  const at = Date.now();
+  const batch = marketBook({ acciones: accionesData.meta, cedears: cedearsData.meta,
+    bonosARS: bonosARSData.meta, bonosUSD: bonosUSDData.meta, bonosEXT: bonosEXTData.meta }, at);
+  if (!Object.keys(batch.groups).length) {
+    await backup;
+    if (sessionId !== id) return {};
     lastFailure = true;
     retryAfterFailure = Date.now() + 30_000;
     return _precios;
   }
-
-  // MEP   = AL30(ARS) / AL30D(USD)  →  pesos por dólar MEP
-  // Cable = AL30(ARS) / AL30C(EXT)  →  pesos por dólar cable
-  const al30    = arsMap['AL30'];
-  const al30d   = usdMap['AL30D'] ?? usdMap['AL30'];
-  const al30c   = extMap['AL30C'] ?? extMap['AL30'];
-
-  console.log('[priceService] AL30:', al30, '| AL30D:', al30d, '| AL30C:', al30c);
-
-  let mep   = (al30 && al30d) ? al30 / al30d : null;
-  let cable = (al30 && al30c) ? al30 / al30c : null;
-
-  const al30Prev = bonosARSData.meta['AL30']?.previousClose;
-  const al30dPrev = bonosUSDData.meta['AL30D']?.previousClose ?? bonosUSDData.meta['AL30']?.previousClose;
-  const previousMep = (al30Prev && al30dPrev) ? al30Prev / al30dPrev : null;
-
-  const accionesUsdMeta = toDollarMetaMap(accionesData.meta, mep, previousMep);
-  const cedearsUsdMeta = toDollarMetaMap(cedearsData.meta, mep, previousMep);
-  const bonosARSUsdMeta = toDollarMetaMap(bonosARSData.meta, mep, previousMep);
-
-  const priceMeta = {
-    ...accionesUsdMeta,
-    ...cedearsUsdMeta,
-    ...bonosARSUsdMeta,
-    ...bonosUSDData.meta,
-    ...bonosEXTData.meta,
-  };
-
-  const priceRows = [
-    ...toPriceRows(accionesUsdMeta, 'Acción'),
-    ...toPriceRows(cedearsUsdMeta, 'CEDEAR'),
-    ...toPriceRows(bonosARSUsdMeta, 'Bono', 'MEP'),
-    ...toPriceRows(bonosUSDData.meta, 'Bono', 'USD'),
-    ...toPriceRows(bonosEXTData.meta, 'Bono', 'Cable'),
-  ];
-
-  if (mep)   console.log('[priceService] MEP (BYMA):', mep.toFixed(2));
-  if (previousMep) console.log('[priceService] MEP cierre (BYMA):', previousMep.toFixed(2));
-  if (cable) console.log('[priceService] Cable (BYMA):', cable.toFixed(2));
-
+  let mep = batch.mep?.price;
+  let cable = batch.cable?.price;
   if (!mep || !cable) {
     console.warn('[priceService] MEP/Cable incompletos desde BYMA — consultando dolarapi.com...');
     try {
@@ -306,20 +307,35 @@ async function loadPrices(started, session) {
     }
   }
 
-  // Publish prices, FX and metadata together after asynchronous fallbacks finish.
-  _precios = prices;
-  _usdBondSymbols = usdBondSymbols;
-  _mep = mep;
-  _cable = cable;
-  _priceMeta = priceMeta;
-  _priceRows = priceRows;
-  lastFailure = false;
-  lastBatch = {
-    session,
-    updatedAt: Date.now(),
-    partial: Object.values(quotes).some(group => group.failed) || !mep || !cable,
-  };
+  if (sessionId !== id) return {};
+  if (!batch.mep && validPrice(Number(mep))) batch.mep = { price: Number(mep), at };
+  if (!batch.cable && validPrice(Number(cable))) batch.cable = { price: Number(cable), at };
+  // Persist only market data locally, never user holdings or daily valuations.
+  try {
+    const publicBook = mergeBooks([JSON.parse(localStorage.getItem(storageKey)), batch]);
+    localStorage.setItem(storageKey, JSON.stringify(publicBook));
+  } catch { /* Optional browser storage. */ }
+  const merged = mergeBooks([savedBook, batch]);
+  const retained = Object.values(merged.groups).some(group => Object.values(group).some(row => row.at < at));
+  publish(merged, { session, partial: retained || Object.values(quotes).some(group => group.failed) || !batch.mep || !batch.cable });
   return _precios;
+}
+
+function publish(book, status) {
+  savedBook = book;
+  const { acciones, cedears, bonosARS, bonosUSD, bonosEXT } = book.groups;
+  _mep = book.mep?.price ?? null;
+  _cable = book.cable?.price ?? null;
+  const convert = meta => toDollarMetaMap(meta, _mep, book.mep?.previousClose);
+  const rows = [[convert(acciones), 'Acción'], [convert(cedears), 'CEDEAR'],
+    [convert(bonosARS), 'Bono', 'MEP'], [bonosUSD, 'Bono', 'USD'], [bonosEXT, 'Bono', 'Cable']];
+  _priceMeta = Object.assign({}, ...rows.map(([meta]) => meta));
+  _precios = Object.fromEntries(Object.entries(_priceMeta).map(([ticker, row]) => [ticker, row.price]));
+  _priceRows = rows.flatMap(args => toPriceRows(...args));
+  _usdBondSymbols = new Set([...Object.keys(bonosUSD), ...Object.keys(bonosEXT)]);
+  lastFailure = false;
+  lastBatch = { ...status, updatedAt: book.at, checked: Date.now() };
+  notifyQuotes();
 }
 
 export function getMepRate()  { return _mep;   }
@@ -340,7 +356,7 @@ export function getBrokerLivePrice(ticker, priceMap, { isUSD = false, mepRate = 
   if (livePrice === undefined) return undefined;
 
   if (_usdBondSymbols.has(t)) return livePrice;
-  return mepRate > 0 ? livePrice / mepRate : livePrice;
+  return mepRate > 0 ? livePrice / mepRate : undefined;
 }
 
 export function isBondTicker(ticker) {

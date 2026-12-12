@@ -185,7 +185,7 @@ export default function EventDetail() {
         Volver a Estrategias
       </button>
 
-      <StrategyPriceSource strategy={event} quoteTime={market.updatedAt} livePrices={market.arsPrices} edited={edited} />
+      <StrategyPriceSource strategy={event} quoteTime={market.updatedAt} backup={market.backup} livePrices={market.arsPrices} edited={edited} />
       {/* Event title */}
       <div className="mb-6 relative z-10">
         <input

@@ -38,7 +38,7 @@ export async function loadStrategyEvents(onStoredEvents, force) {
 function valueStrategies(rotations, market) {
 
   const cached = valuations.get(rotations);
-  if (cached && cached.prices === market.arsPrices && cached.mep === market.mep) return cached.events;
+  if (cached && cached.prices === market.arsPrices && cached.mep === market.mep && cached.backup === market.backup) return cached.events;
   const events = rotations.map(rotation => {
     if (rotation.isClosed) return rotation;
     const positions = rotation.ledgerBalances?.positions || rotation.boughtAssetsFromDb || rotation.boughtAssets || [];
@@ -55,11 +55,14 @@ function valueStrategies(rotations, market) {
       const ticker = asset.ticker?.toUpperCase().trim();
       if (ticker && market.arsPrices[ticker] !== undefined) soldCurrentPricesFromByma[ticker] = market.arsPrices[ticker];
     });
+    const times = [...positions, ...(rotation.initialPortfolio?.positions ?? []), ...(rotation.soldAssets ?? [])]
+      .map(asset => market.times?.get(asset.ticker?.trim().toUpperCase())).filter(Number.isFinite);
+    const quoteTime = times.length ? Math.min(...times) : undefined;
     return {
-      ...rotation, quoteTime: market.updatedAt, currentPricesFromByma, soldCurrentPricesFromByma, initialPortfolioPricesFromByma,
+      ...rotation, quoteTime, backupQuote: market.backup || quoteTime < market.updatedAt, currentPricesFromByma, soldCurrentPricesFromByma, initialPortfolioPricesFromByma,
       currentUsdRateFromByma: market.mep || rotation.currentUsdRateFromDb || rotation.initialUsdRate || 1,
     };
   });
-  valuations.set(rotations, { prices: market.arsPrices, mep: market.mep, events });
+  valuations.set(rotations, { prices: market.arsPrices, mep: market.mep, backup: market.backup, events });
   return events;
 }

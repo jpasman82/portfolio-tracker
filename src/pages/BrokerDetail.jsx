@@ -3,8 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { invalidateBrokerPositions } from '../utils/brokerPositions';
 import { db } from '../firebase/config';
-import { fetchAllPrices, isBondTicker, getMepRate, getCclRate, getBrokerLivePrice } from '../utils/priceService';
-import { esMercadoAbierto } from '../utils/marketHours';
+import { fetchAllPrices, getPriceMeta, getQuoteStatus, isBondTicker, getMepRate, getCclRate, getBrokerLivePrice } from '../utils/priceService';
 import { getBrokerName, isUsdBroker } from '../utils/brokers';
 import { formatDecimals, formatInput, formatPrice, normalizeTypedInput, parseNum } from '../utils/numberFormat';
 
@@ -47,10 +46,10 @@ function BrokerPosition({ id }) {
     let active = true;
     const fetchData = async () => {
       try {
-        const quotes = esMercadoAbierto() ? fetchAllPrices().catch(error => {
+        const quotes = fetchAllPrices().catch(error => {
           console.warn('[BrokerDetail] Cotizaciones no disponibles:', error);
           return {};
-        }) : {};
+        });
         const docSnap = await getDoc(doc(db, 'brokerPositions', id));
         if (!active || !docSnap.exists()) return;
         const data = docSnap.data();
@@ -60,6 +59,7 @@ function BrokerPosition({ id }) {
             quantity: a.quantity?.toString().replace('.', ',') || '',
             price: formatPrice((() => {
               const ticker = a.ticker?.toUpperCase().trim();
+              if (getQuoteStatus().backup && !(getPriceMeta()[ticker]?.at >= (Date.parse(data.lastUpdated) || 0))) return a.price;
               const livePrice = getBrokerLivePrice(ticker, livePrices, { isUSD, mepRate: liveMepRate });
               return livePrice ?? a.price;
             })()),
@@ -72,7 +72,8 @@ function BrokerPosition({ id }) {
         displayPosition({}, null);
         setLoading(false);
         const livePrices = await quotes;
-        if (active && !editStarted.current) displayPosition(livePrices, getMepRate());
+        if (active && !editStarted.current) displayPosition(livePrices,
+          getQuoteStatus().mepAt >= (Date.parse(data.lastUpdated) || 0) ? getMepRate() : null);
       } catch (error) {
         if (active) setLoadError(true);
         console.error('[BrokerDetail] No se pudo cargar la posición:', error);

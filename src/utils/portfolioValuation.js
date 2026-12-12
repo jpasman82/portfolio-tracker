@@ -39,7 +39,8 @@ export async function refreshBrokerPrices({ force = false, positionsSnapshot } =
     }
     const priceMap = await fetchAllPrices({ force });
     const status = getQuoteStatus();
-    if (status.failed) return false;
+    if (status.failed || status.backup || (status.mepAt && status.mepAt < status.updatedAt)) return false;
+    const meta = getPriceMeta();
     const mepRate = getMepRate();
     const hasMarketData = Object.keys(priceMap).length > 0 || mepRate !== null;
     if (!hasMarketData) return false;
@@ -58,7 +59,7 @@ export async function refreshBrokerPrices({ force = false, positionsSnapshot } =
         const updatedAssets = (data.assets || []).map(asset => {
           if (!asset?.ticker) return asset;
           const ticker = asset.ticker.toUpperCase().trim();
-          const price = getBrokerLivePrice(ticker, priceMap, { isUSD, mepRate });
+          const price = meta[ticker]?.at < status.updatedAt ? undefined : getBrokerLivePrice(ticker, priceMap, { isUSD, mepRate });
           const isBond = ticker === 'BPA11' ? false : Boolean(asset.isBond || isBondTicker(ticker));
           if (price === undefined) missingPrices.push(ticker);
           if (price !== undefined && (Math.abs(parseNum(asset.price) - price) > 0.001 || asset.isBond !== isBond)) {
@@ -103,7 +104,19 @@ function valuePositions(snapshot) {
   if (previous && previous.priceMeta === priceMeta && previous.mepRate === mepRate && previous.cableRate === cableRate) {
     return previous.valuation;
   }
-  const valuation = buildPortfolioValuation(snapshot.docs.map(document => ({ id: document.id, data: document.data() })), {
+  const status = getQuoteStatus();
+  const positions = snapshot.docs.map(document => {
+    const data = document.data();
+    const savedAt = Date.parse(data.lastUpdated) || 0;
+    if (!status.backup || isUsdBroker(document.id) || !mepRate || !(status.mepAt >= savedAt)) return { id: document.id, data };
+    // Display only. Newer edits, quantities and debts always belong to the broker.
+    const assets = (data.assets ?? []).map(asset => {
+      const row = priceMeta[asset.ticker?.trim().toUpperCase()];
+      return row?.at >= savedAt && row.priceUsd !== undefined ? { ...asset, price: row.price } : asset;
+    });
+    return { id: document.id, data: { ...data, assets, usdRate: mepRate } };
+  });
+  const valuation = buildPortfolioValuation(positions, {
     mepRate, cableRate, priceMeta,
   });
   valuations.set(snapshot, { valuation, mepRate, cableRate, priceMeta });
@@ -112,7 +125,11 @@ function valuePositions(snapshot) {
 
 export async function fetchPortfolioValuation({ refreshPrices = esMercadoAbierto(), onStoredValuation } = {}) {
   const user = auth.currentUser;
-  if (refreshPrices && onStoredValuation) {
+  if (!refreshPrices && onStoredValuation) {
+    const quotes = fetchAllPrices();
+    onStoredValuation(valuePositions(await readBrokerPositions()));
+    await quotes;
+  } else if (refreshPrices && onStoredValuation) {
     const positionsSnapshot = await readBrokerPositions();
     onStoredValuation(valuePositions(positionsSnapshot));
     await refreshBrokerPrices({ positionsSnapshot });

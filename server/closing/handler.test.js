@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+vi.mock('./byma.js', () => ({ createBymaClient: () => ({ fetchGroup: async () => ({ result: [] }) }) }));
 
 vi.mock('./morning.js', async (importOriginal) => {
   const actual = await importOriginal();

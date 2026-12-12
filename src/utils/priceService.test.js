@@ -211,3 +211,30 @@ it('backs off on an empty first batch without blocking manual refresh or later r
   await settlePrices();
   expect(getQuoteStatus().failed).toBe(false);
 });
+
+it('restores saved CEDEAR and MEP after reopening outside BYMA hours and refreshes next session', async () => {
+  const store = new Map();
+  vi.stubGlobal('localStorage', { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) });
+  const provider = mocks.bymaGet.getMockImplementation();
+  mocks.bymaGet.mockImplementation(async endpoint =>
+    endpoint.includes('group=CEDEARS') ? { result: [quote('AMD', 4500)] } : provider(endpoint));
+  await settlePrices();
+  const stamp = getQuoteStatus().updatedAt;
+  const { clearQuoteSession, quoteNotice } = await import('./priceService');
+  clearQuoteSession();
+  vi.setSystemTime(new Date('2026-12-11T23:12:00-03:00'));
+  vi.stubGlobal('window', {});
+  try {
+    const market = await fetchStrategyMarketPrices();
+    expect(strategyLivePrices([{ ticker: 'AMD', currency: 'USD' }], market)).toEqual({ 'AMD:USD': '3' });
+    expect(quoteNotice()).toContain('fuera de horario');
+    expect(mocks.bymaGet).toHaveBeenCalledTimes(8);
+    expect(getQuoteStatus()).toMatchObject({ backup: true, updatedAt: stamp });
+    vi.setSystemTime(new Date('2026-12-14T12:00:00-03:00'));
+    await settlePrices();
+    expect(getQuoteStatus().backup).toBe(false);
+    expect(mocks.bymaGet).toHaveBeenCalledTimes(16);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

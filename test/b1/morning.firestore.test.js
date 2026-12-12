@@ -1,6 +1,8 @@
+import { withMarketCache } from '../../server/closing/market-cache.js';
+import { bookPath } from '../../shared/marketBook.js';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertFails } from '@firebase/rules-unit-testing';
-import { collection, doc, documentId, getDocs, query, setDoc, where } from 'firebase/firestore';
+import { collection, doc, documentId, getDoc, getDocs, query, setDoc, where } from 'firebase/firestore';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { runMorning } from '../../server/closing/morning.js';
 import { createRestStore } from '../../server/closing/repository.js';
@@ -125,4 +127,16 @@ it('reads the dated estimate through the alert query and replaces it after provi
   expect(complete.isComplete).toBe(true);
   expect(complete.estimatedRates).toEqual({});
   expect(complete.fallbackPrices).toEqual([]);
+});
+
+it('stores the full market separately and protects it from anonymous reads and user writes', async () => {
+  const source = responseData();
+  const cache = withMarketCache({ fetchGroup: async group => source[group] });
+  await cache.save(store, INFORMATION_DATE, Date.parse(NOW), true);
+  const client = environment.authenticatedContext('user-one').firestore();
+  const result = await getDoc(doc(client, bookPath));
+  expect(JSON.parse(result.data().payload).groups.cedears.AAPL.price).toBe(999999);
+  expect((await getDocs(collection(client, 'portfolioDailySnapshots'))).empty).toBe(true);
+  await assertFails(setDoc(doc(client, bookPath), { payload: '{}' }));
+  await assertFails(getDoc(doc(environment.unauthenticatedContext().firestore(), bookPath)));
 });
