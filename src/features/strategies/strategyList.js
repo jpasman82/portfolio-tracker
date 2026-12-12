@@ -20,7 +20,8 @@ export function recentStrategyEvents() {
   const recent = list.peek();
   if (!recent) return;
   const market = previousStrategyMarket();
-  if (market) return valueStrategies(recent.rotations, market);
+  // The list remains usable even before BYMA returns its first batch.
+  return market ? valueStrategies(recent.rotations, market) : recent.rotations;
 }
 
 export async function loadStrategyEvents(onStoredEvents, force) {

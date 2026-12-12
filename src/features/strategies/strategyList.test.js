@@ -45,6 +45,24 @@ describe('strategy navigation', () => {
     expect(await concurrent).toBe(recentStrategyEvents());
   });
 
+  it('restores the list while the first quotes are pending and revalues when they arrive', async () => {
+    const market = mock.market;
+    mock.market = null;
+    let resolve;
+    mock.quotes.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+    const stored = vi.fn();
+    const pending = loadStrategyEvents(stored);
+    await vi.waitFor(() => expect(stored).toHaveBeenCalled());
+    const recent = recentStrategyEvents();
+    expect(stored).toHaveBeenCalledWith(recent, true);
+    expect(recent[0].id).toBe('a');
+    expect(recent[0].soldCurrentPricesFromByma).toBeUndefined();
+    mock.market = market;
+    resolve({ precios: market.prices, mep: market.mep });
+    expect(await pending).toBe(recentStrategyEvents());
+    expect(recentStrategyEvents()[0].soldCurrentPricesFromByma.ABC).toBe(10);
+  });
+
   it('reuses valuations until the market changes and forwards forced updates', async () => {
     const first = await loadStrategyEvents();
     expect(await loadStrategyEvents()).toBe(first);
