@@ -30,9 +30,11 @@ describe('strategy summary comparisons', () => {
     expect(markup).toContain('La referencia recibe los mismos aportes y retiros.');
   });
   it('shows a negative Alfa and Delta without changing the frozen comparison', () => {
-    const markup = render(fixture('320'));
+    const strategy = fixture('320');
+    const markup = render(strategy);
+    expect(render(strategy)).toBe(markup);
     expect(markup).toContain('-10.0 p.p.');
-    expect(markup).toContain('USD -10,00');
+    expect(markup).toContain('Delta vs. referencia: ↓ USD −10,00');
     expect(markup).toContain('Cartera inicial sin cambios');
     expect(markup).toContain('USD 100');
   });

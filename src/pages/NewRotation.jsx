@@ -1,3 +1,4 @@
+import { invalidateStrategyList } from '../features/strategies/strategyList';
 import { useState } from 'react';
 import { collection, addDoc } from 'firebase/firestore';
 import { db } from '../firebase/config';
@@ -16,6 +17,7 @@ export default function NewRotation() {
         eventName, tradeDate, initialUsdRate: Number(initialUsdRate),
         soldAssets: [], boughtAssets: [], isClosed: false
       });
+      invalidateStrategyList();
       navigate('/rotaciones');
     } catch { alert("Error al crear"); }
   };

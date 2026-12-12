@@ -1,16 +1,30 @@
+import { benchmarkValuationDate } from './strategyBenchmark';
 import { Link } from 'react-router-dom';
 import { strategyMetrics, formatStrategyAmount } from './strategyUi';
+
+// List entries are immutable. New documents or quotes produce new objects.
+const metricsByEntry = new WeakMap();
+
+function cardMetrics(strategy) {
+  const asOfDate = benchmarkValuationDate(strategy);
+  const previous = metricsByEntry.get(strategy);
+  if (previous?.valuationDate === asOfDate) return previous;
+  const metrics = strategyMetrics(strategy, {
+    asOfDate,
+    prices: strategy.currentPricesFromByma ?? strategy.currentPricesFromDb,
+    soldPrices: strategy.soldCurrentPricesFromByma ?? strategy.soldCurrentPricesFromDb,
+    initialPrices: strategy.initialPortfolioPricesFromByma ?? strategy.initialPortfolioPricesFromDb,
+    usdRate: strategy.currentUsdRateFromByma ?? strategy.currentUsdRateFromDb ?? strategy.initialUsdRate,
+  });
+  metricsByEntry.set(strategy, metrics);
+  return metrics;
+}
 
 export default function StrategyLedgerCard({ strategy }) {
   let metrics;
   let error = '';
   try {
-    metrics = strategyMetrics(strategy, {
-      prices: strategy.currentPricesFromByma ?? strategy.currentPricesFromDb,
-      soldPrices: strategy.soldCurrentPricesFromByma ?? strategy.soldCurrentPricesFromDb,
-      initialPrices: strategy.initialPortfolioPricesFromByma ?? strategy.initialPortfolioPricesFromDb,
-      usdRate: strategy.currentUsdRateFromByma ?? strategy.currentUsdRateFromDb ?? strategy.initialUsdRate,
-    });
+    metrics = cardMetrics(strategy);
   } catch (cause) { error = cause.message; }
   const resultUSD = Number(metrics?.activePositionResultUSD ?? 0);
   const resultARS = Number(metrics?.activePositionResultARS ?? 0);

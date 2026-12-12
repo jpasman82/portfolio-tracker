@@ -1,3 +1,4 @@
+import { invalidateStrategyList } from './strategyList';
 import { collection, doc, getDoc, getDocs, runTransaction, serverTimestamp } from 'firebase/firestore';
 import { calculateStrategyLedger, prepareStrategyOperation, prepareStrategyCancellation, localStrategyDate } from './strategyLedger';
 import { createStrategyOpeningFromLegacy } from './strategyLegacy';
@@ -57,7 +58,7 @@ export function createStrategyRepository(db) {
     segment(actorUid);
     const opening = normalizeOpening(openingInput);
     if (opening.asOfDate > localStrategyDate()) fail('FUTURE_OPENING', 'La fecha de apertura no puede ser futura.');
-    return runTransaction(db, async transaction => {
+    return commitStrategy(db, async transaction => {
       const reference = strategyRef(id);
       const strategy = existing(await transaction.get(reference));
       if (strategy.ledgerOpening) fail('LEDGER_ALREADY_ACTIVE', 'El historial ya está habilitado. Actualizá la página.');
@@ -88,7 +89,7 @@ export function createStrategyRepository(db) {
     sameRevision(ledger.strategy, expectedRevision);
     const prepared = prepareStrategyOperation({ opening: ledger.strategy.ledgerOpening, records: ledger.records, input });
     const records = [...ledger.records, { ...prepared.operation, status: 'active' }];
-    return runTransaction(db, async transaction => {
+    return commitStrategy(db, async transaction => {
       const reference = strategyRef(id);
       const operationRef = doc(operationsRef(id), input.id);
       const strategy = existing(await transaction.get(reference));
@@ -111,7 +112,7 @@ export function createStrategyRepository(db) {
     sameRevision(ledger.strategy, expectedRevision);
     const prepared = prepareStrategyCancellation({ opening: ledger.strategy.ledgerOpening, records: ledger.records, operationId, reason });
     const records = ledger.records.map(record => record.id === operationId ? { ...record, status: 'cancelled' } : record);
-    return runTransaction(db, async transaction => {
+    return commitStrategy(db, async transaction => {
       const reference = strategyRef(id);
       const operationRef = doc(operationsRef(id), operationId);
       const strategy = existing(await transaction.get(reference));
@@ -134,7 +135,7 @@ export function createStrategyRepository(db) {
     const prices = normalizePrices(input.prices);
     const soldPrices = normalizePrices(input.soldPrices);
     const initialPrices = normalizePrices(input.initialPrices ?? {});
-    return runTransaction(db, async transaction => {
+    return commitStrategy(db, async transaction => {
       const reference = strategyRef(id);
       const strategy = existing(await transaction.get(reference));
       sameRevision(strategy, expectedRevision);
@@ -165,7 +166,7 @@ export function createStrategyRepository(db) {
 
 // A stale legacy page cannot overwrite quantities after activation in another tab.
 export async function saveLegacyStrategySnapshot(db, id, patch) {
-  return runTransaction(db, async transaction => {
+  return commitStrategy(db, async transaction => {
     const reference = doc(db, 'rotations', segment(id));
     const strategy = existing(await transaction.get(reference));
     if (strategy.ledgerOpening) fail('LEDGER_ALREADY_ACTIVE', 'Esta estrategia ya usa historial. Actualizá la página para registrar operaciones.');
@@ -174,10 +175,16 @@ export async function saveLegacyStrategySnapshot(db, id, patch) {
 }
 
 export async function deleteLegacyStrategy(db, id) {
-  return runTransaction(db, async transaction => {
+  return commitStrategy(db, async transaction => {
     const reference = doc(db, 'rotations', segment(id));
     const strategy = existing(await transaction.get(reference));
     if (strategy.ledgerOpening) fail('LEDGER_ALREADY_ACTIVE', 'Esta estrategia tiene historial. Se puede cerrar, pero no borrar desde esta pantalla.');
     transaction.delete(reference);
   });
+}
+
+async function commitStrategy(db, write) {
+  const result = await runTransaction(db, write);
+  invalidateStrategyList();
+  return result;
 }

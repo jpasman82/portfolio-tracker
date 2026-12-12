@@ -1,12 +1,10 @@
-import { useState, useEffect } from 'react';
-import { useRef } from 'react';
-import { collection, getDocs } from 'firebase/firestore';
+import { useState, useEffect, useRef } from 'react';
 import { db } from '../firebase/config';
 import StrategyLedgerCard from '../features/strategies/StrategyLedgerCard';
 import { deleteLegacyStrategy } from '../features/strategies/strategyRepository';
 import { Link } from 'react-router-dom';
 import LogoutButton from '../components/LogoutButton';
-import { fetchStrategyMarketPrices, previousStrategyMarket, strategyLivePrices } from '../features/strategies/strategyMarketPrices';
+import { loadStrategyEvents, recentStrategyEvents } from '../features/strategies/strategyList';
 import { parseNum } from '../utils/numberFormat';
 import { esDespuesDelCierre, esMercadoAbierto, fechaMercadoKey } from '../utils/marketHours';
 
@@ -17,85 +15,42 @@ const msHastaProximoMinuto = (date = new Date()) => {
   return transcurrido === 0 ? MS_POR_MINUTO : MS_POR_MINUTO - transcurrido;
 };
 
-async function loadStrategyEvents(onStoredEvents, force) {
-  const marketRequest = fetchStrategyMarketPrices({ force });
-  const querySnapshot = await getDocs(collection(db, 'rotations'));
-  const rotations = querySnapshot.docs.map(document => ({ id: document.id, ...document.data() }));
-  rotations.sort((a, b) => a.isClosed === b.isClosed
-    ? new Date(b.tradeDate) - new Date(a.tradeDate) : a.isClosed ? 1 : -1);
-  if (onStoredEvents) {
-    const previous = previousStrategyMarket();
-    onStoredEvents(previous ? valueStrategies(rotations, previous) : rotations, !previous);
-  }
-  return valueStrategies(rotations, await marketRequest);
-}
-
-function valueStrategies(rotations, market) {
-
-  return rotations.map(rotation => {
-    if (rotation.isClosed) return rotation;
-    const positions = rotation.ledgerBalances?.positions || rotation.boughtAssetsFromDb || rotation.boughtAssets || [];
-    const currentPricesFromByma = {
-      ...rotation.currentPricesFromDb,
-      ...strategyLivePrices(positions, market),
-    };
-    const soldCurrentPricesFromByma = { ...(rotation.soldCurrentPricesFromDb || {}) };
-    const initialPortfolioPricesFromByma = {
-      ...rotation.initialPortfolioPricesFromDb,
-      ...strategyLivePrices(rotation.initialPortfolio?.positions || [], market),
-    };
-    (rotation.soldAssets || []).forEach(asset => {
-      const ticker = asset.ticker?.toUpperCase().trim();
-      if (ticker && market.arsPrices[ticker] !== undefined) soldCurrentPricesFromByma[ticker] = market.arsPrices[ticker];
-    });
-    return {
-      ...rotation, currentPricesFromByma, soldCurrentPricesFromByma, initialPortfolioPricesFromByma,
-      currentUsdRateFromByma: market.mep || rotation.currentUsdRateFromDb || rotation.initialUsdRate || 1,
-    };
-  });
-}
-
 export default function Dashboard() {
-  const [events, setEvents] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [events, setEvents] = useState(recentStrategyEvents);
   const [loadError, setLoadError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [waitingForFirstQuotes, setWaitingForFirstQuotes] = useState(false);
   const [mercadoAbierto, setMercadoAbierto] = useState(() => esMercadoAbierto());
+  const revision = useRef(0);
   const refreshingRef = useRef(false);
   const mountedRef = useRef(true);
   const postCloseRefreshDateRef = useRef('');
 
   const refreshStrategies = async ({ initial = false, force = false } = {}) => {
     if (refreshingRef.current) return;
+    const version = revision.current;
     refreshingRef.current = true;
     setRefreshing(true);
     setLoadError('');
     try {
       const data = await loadStrategyEvents(initial ? (storedEvents, waiting) => {
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || version !== revision.current) return;
         setEvents(storedEvents);
         setWaitingForFirstQuotes(waiting);
-        setLoading(false);
       } : undefined, force);
-      if (mountedRef.current) {
-        if (initial) {
-          const byId = new Map(data.map(event => [event.id, event]));
-          setEvents(current => current.map(event => byId.get(event.id) ?? event));
-        } else {
-          setEvents(data);
-        }
+      if (mountedRef.current && version === revision.current) {
+        setEvents(data);
         setLoadError('');
       }
     } catch (cause) {
-      if (mountedRef.current) setLoadError(cause.message || 'No se pudieron actualizar las estrategias.');
+      if (mountedRef.current) {
+        setEvents(current => current ?? []);
+        setLoadError(cause.message || 'No se pudieron actualizar las estrategias.');
+      }
     } finally {
       refreshingRef.current = false;
       if (mountedRef.current) {
-        if (initial) {
-          setWaitingForFirstQuotes(false);
-          setLoading(false);
-        }
+        if (initial) setWaitingForFirstQuotes(false);
         setRefreshing(false);
       }
     }
@@ -141,7 +96,8 @@ export default function Dashboard() {
     if (window.confirm("¿Estás seguro de eliminar esta operación?")) {
       try {
         await deleteLegacyStrategy(db, id);
-        setEvents(events.filter(ev => ev.id !== id));
+        revision.current += 1;
+        setEvents(current => current.filter(ev => ev.id !== id));
       } catch (err) { alert(err.message || "Error al borrar."); }
     }
   };
@@ -152,7 +108,7 @@ export default function Dashboard() {
     return 'bg-[#1a2428] text-[#A8C8C8] border border-[#2a3a40]';
   };
 
-  if (loading) return (
+  if (!events) return (
     <div className="flex justify-center items-center min-h-screen bg-[#080F12]">
       <div className="flex flex-col items-center gap-4">
         <div className="w-10 h-10 border-2 border-[#1e3040] border-t-teal-400 rounded-full animate-spin" />

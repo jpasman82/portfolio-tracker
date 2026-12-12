@@ -1,3 +1,4 @@
+import { invalidateStrategyList } from '../features/strategies/strategyList';
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { db } from '../firebase/config';
@@ -69,6 +70,7 @@ export default function NewEvent() {
         await saveLegacyStrategySnapshot(db, id, eventData);
       } else {
         await addDoc(collection(db, "rotations"), eventData);
+        invalidateStrategyList();
       }
       navigate('/rotaciones');
     } catch (error) {
