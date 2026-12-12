@@ -3,9 +3,11 @@ import { auth } from '../firebase/config';
 // Only share successful reads within the current Firebase sign-in.
 export function createSessionRead(load, lifetimeMs) {
   let entry;
+  let lastSuccess;
 
   function invalidate() {
     entry = undefined;
+    lastSuccess = undefined;
   }
 
   function read({ force = false } = {}) {
@@ -26,6 +28,7 @@ export function createSessionRead(load, lifetimeMs) {
       request.value = value;
       request.loadedAt = Date.now();
       request.pending = null;
+      lastSuccess = request;
       return value;
     }).catch(error => {
       if (entry === request) invalidate();
@@ -34,5 +37,11 @@ export function createSessionRead(load, lifetimeMs) {
     return request.pending;
   }
 
-  return { read, invalidate };
+  function peek() {
+    if (!lastSuccess || lastSuccess.user !== auth.currentUser) return;
+    const age = Date.now() - lastSuccess.loadedAt;
+    if (age >= 0 && age < lifetimeMs) return lastSuccess.value;
+  }
+
+  return { read, invalidate, peek };
 }
