@@ -5,6 +5,7 @@ import { deleteLegacyStrategy } from '../features/strategies/strategyRepository'
 import { Link } from 'react-router-dom';
 import LogoutButton from '../components/LogoutButton';
 import { loadStrategyEvents, recentStrategyEvents } from '../features/strategies/strategyList';
+import { getPreviousQuotes } from '../utils/priceService';
 import { parseNum } from '../utils/numberFormat';
 import { esDespuesDelCierre, esMercadoAbierto, fechaMercadoKey } from '../utils/marketHours';
 
@@ -19,7 +20,9 @@ export default function Dashboard() {
   const [events, setEvents] = useState(recentStrategyEvents);
   const [loadError, setLoadError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
-  const [waitingForFirstQuotes, setWaitingForFirstQuotes] = useState(false);
+  const [waitingForFirstQuotes, setWaitingForFirstQuotes] = useState(
+    () => Boolean(events && !getPreviousQuotes()),
+  );
   const [mercadoAbierto, setMercadoAbierto] = useState(() => esMercadoAbierto());
   const revision = useRef(0);
   const refreshingRef = useRef(false);
