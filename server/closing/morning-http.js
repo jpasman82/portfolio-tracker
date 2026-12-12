@@ -1,3 +1,4 @@
+import { withMarketCache } from './market-cache.js';
 import { getGoogleAccessToken, getServiceAccount, snapshotDate } from './legacy.js';
 import { createBymaClient } from './byma.js';
 import { CALENDAR_STATES, classifyBymaDate } from './calendar.js';
@@ -69,17 +70,26 @@ export async function handleMorning(req, res) {
     const store = createRestStore({ projectId: getServiceAccount().projectId, getToken: getGoogleAccessToken });
     const time = morningClock(capturedAt);
     const prepareOnly = time < MORNING_CRON.quotesFromART || time >= MORNING_CRON.quotesUntilART;
+    const byma = withMarketCache(createBymaClient());
     const state = await runMorning({
       prepareOnly,
       informationDate,
       store,
-      byma: createBymaClient(),
+      byma,
       loadPositions: () => store.list(VALUATION_SCOPE.collection),
       now: () => capturedAt,
     });
     if (time >= MORNING_CRON.lastAttemptART && state.status !== 'COMPLETE') {
       console.error(JSON.stringify({ event: 'morning_close_unresolved', informationDate,
         valuationDate: state.valuationDate, status: state.status, missingCount: state.missingCount }));
+    }
+    // Keep the full market available after hours even when the morning close was already complete.
+    if (!prepareOnly && Date.now() - Date.parse(capturedAt) < 10000) {
+      try {
+        await byma.save(store, informationDate, Date.parse(capturedAt), time >= '10:30' && time < '17:00');
+      } catch {
+        console.warn(JSON.stringify({ event: 'market_cache_unavailable', informationDate }));
+      }
     }
     return res.status(200).json({ ok: true, ...state });
   } catch (error) {

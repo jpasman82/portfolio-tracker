@@ -3,7 +3,7 @@ import { useState, useEffect, useSyncExternalStore } from 'react';
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
-import { quoteNotice, subscribeToQuotes } from './utils/priceService';
+import { clearQuoteSession, quoteNotice, subscribeToQuotes } from './utils/priceService';
 import { auth } from './firebase/config';
 import {
   isPlatformAuthenticatorAvailable,
@@ -243,6 +243,7 @@ export default function App() {
         }
         setUser(currentUser);
       } else {
+        clearQuoteSession();
         setUser(null);
         setBiometricLocked(false);
         setShowSetup(false);

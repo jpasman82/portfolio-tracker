@@ -1,7 +1,7 @@
 ﻿import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import LogoutButton from '../components/LogoutButton';
-import { fetchAllPrices, getMepRate, getCclRate, getPriceMeta, isBondTicker } from '../utils/priceService';
+import { fetchAllPrices, getQuoteStatus, getMepRate, getCclRate, getPriceMeta, isBondTicker } from '../utils/priceService';
 import { fetchRiskCountry } from '../utils/riskCountryService';
 import { BROKERS, createEmptyBrokerData } from '../utils/brokers';
 import { usePortfolioHistory } from '../utils/usePortfolioHistory';
@@ -117,7 +117,7 @@ export default function Home() {
 
   const fetchBalances = async ({ loadFx = true, preview = false } = {}) => {
     try {
-      const needsFx = loadFx && (!getMepRate() || !getCclRate());
+      const needsFx = loadFx && (getQuoteStatus().backup || !getMepRate() || !getCclRate());
       const quotes = needsFx ? fetchAllPrices().catch(err => {
         console.warn('[Home] Cotizaciones MEP/Cable:', err.message);
       }) : null;

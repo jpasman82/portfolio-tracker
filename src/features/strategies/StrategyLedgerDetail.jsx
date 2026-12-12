@@ -73,11 +73,11 @@ export default function StrategyLedgerDetail({ strategyId }) {
 
   const version = useRef(0);
   const [edited, setEdited] = useState(false);
-  const [quoteTime, setQuoteTime] = useState(null);
+  const [quoteInfo, setQuoteInfo] = useState({});
 
   const applyData = useCallback((next, market) => {
     const drafts = quoteDrafts(next, market);
-    setQuoteTime(market.updatedAt);
+    setQuoteInfo({ quoteTime: market.updatedAt, backup: market.backup });
     setEdited(false);
     setLedger(next); setPrices(drafts.prices); setSoldPrices(drafts.soldPrices); setInitialPrices(drafts.initialPrices); setInitialEstimated(drafts.initialEstimated); setEstimated(drafts.estimated);
     setName(next.strategy.eventName ?? '');
@@ -168,7 +168,7 @@ export default function StrategyLedgerDetail({ strategyId }) {
       </div>
       <h1 className="text-2xl text-[#F0FAFA] font-bold">{strategy.eventName}</h1>
       <p className="text-xs mt-2 mb-4">Iniciada: {strategy.tradeDate}{strategy.isClosed ? ' · Cerrada' : ' · Activa'}</p>
-      <StrategyPriceSource strategy={strategy} quoteTime={quoteTime} edited={edited} />
+      <StrategyPriceSource strategy={strategy} {...quoteInfo} edited={edited} />
       <div className="flex gap-2 mb-4">{['ARS', 'USD'].map(currency => <button type="button" key={currency} aria-pressed={currency === viewCurrency} onClick={() => setViewCurrency(currency)} className={`px-4 py-2 rounded-lg ${currency === viewCurrency ? 'bg-teal-400/15 text-teal-300' : 'bg-[#0C1518]'}`}>{currency}</button>)}</div>
       {error && <p role="alert" className="text-red-300 text-sm mb-4">{error}</p>}
       {notice && <p role="status" className="text-teal-300 text-sm mb-4">{notice}</p>}
