@@ -1,7 +1,7 @@
 # Morning previous-close valuation
 
 Morning policy: `BYMA_SNAPSHOT_PREVIOUS_CLOSE`, version
-`morning-previous-close-v5`.
+`morning-previous-close-v6`.
 
 ## Business boundary
 
@@ -18,7 +18,9 @@ The first two windows protect the holdings before trading. Before 09:40 ART
 and from 21:00 ART the handler only prepares or reads the daily document.
 Between those times it also requests Snapshot if the close remains incomplete.
 The 19 ART attempt logs `morning_close_unresolved` for unresolved days.
-This log does not send a notification. The earliest allowed invocation is 08:00 ART.
+Brokers and Evolución independently watch the latest five due trading dates
+from 19:00 ART. The final hour remains in progress until 20:00 ART.
+Notifications appear inside the app only. The earliest allowed invocation is 08:00 ART.
 The versioned calendar determines the preceding session.
 
 The first invocation creates `portfolioDailySnapshots/{valuationDate}` with
@@ -43,7 +45,11 @@ only in Production and only on the exact morning route.
 - `LIMITED_WITH_TRADING` for BYMA days without settlement but with trading; and
 - `CLOSED` for weekends and no-trading holidays.
 
-The metadata includes a version, covered year, source and review date. A needed
+The 2027 calendar is provisional pending the exchange bulletin. It uses
+national holidays and weekday transfers in Law 27.399, articles 1 and 6.
+Confirm any special or rescheduled sessions, including Holy Thursday,
+November and year-end, against BYMA before marking 2027 reviewed.
+The metadata includes a version, coverage, provisional status, source and review date. A needed
 date outside the covered year is `CALENDAR_UNKNOWN` and fails closed. BYMA notes
 that its calendar may be updated following official resolutions, so extending
 or revising coverage requires a new reviewed version.

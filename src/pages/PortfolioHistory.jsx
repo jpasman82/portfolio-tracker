@@ -1,9 +1,11 @@
 import { useNavigationState } from '../utils/navigationState';
 import EvolutionChart from '../components/EvolutionChart';
 import { fmtUSD, fmtARS, fmtPct, percentChange } from '../utils/historyValues';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import LogoutButton from '../components/LogoutButton';
-import { fetchPortfolioSnapshots, saveManualPortfolioSnapshot } from '../utils/portfolioSnapshots';
+import { usePortfolioHistory } from '../utils/usePortfolioHistory';
+import ClosingNotice from '../components/ClosingNotice';
+import { saveManualPortfolioSnapshot } from '../utils/portfolioSnapshots';
 import { parseNum } from '../utils/numberFormat';
 
 const KICKER = "font-mono text-[12px] tracking-[0.22em] uppercase text-teal-400 flex items-center gap-1.5";
@@ -65,8 +67,8 @@ const filterSnapshotsByRange = (rows, range) => {
 };
 
 export default function PortfolioHistory() {
-  const [snapshots, setSnapshots] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const history = usePortfolioHistory();
+  const { snapshots, loading, reload: loadSnapshots } = history;
   const [savingBaseline, setSavingBaseline] = useState(false);
   const [currency, setCurrency] = useNavigationState('currency', 'USD');
   const [range, setRange] = useNavigationState('range', '30D');
@@ -74,18 +76,6 @@ export default function PortfolioHistory() {
   const [baselineDate, setBaselineDate] = useState(() => yesterdayKey());
   const [baselineUsd, setBaselineUsd] = useState('');
   const [baselineMep, setBaselineMep] = useState('');
-
-  const loadSnapshots = async () => {
-    const rows = await fetchPortfolioSnapshots();
-    setSnapshots(rows);
-  };
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    loadSnapshots()
-      .catch(() => setError('No se pudo cargar el historial.'))
-      .finally(() => setLoading(false));
-  }, []);
 
   const filteredSnapshots = useMemo(() => filterSnapshotsByRange(snapshots, range), [range, snapshots]);
 
@@ -141,9 +131,10 @@ export default function PortfolioHistory() {
       </div>
 
       <div className="relative z-10">
-        {error && (
+        <ClosingNotice history={history} />
+        {(error || history.historyError) && (
           <div className="bg-red-400/10 border border-red-400/25 text-red-300 rounded-xl px-4 py-3 font-mono text-[12px] tracking-[0.08em] uppercase mb-4">
-            {error}
+            {error || 'No se pudo cargar el historial completo.'}
           </div>
         )}
 
@@ -203,7 +194,7 @@ export default function PortfolioHistory() {
           <>
             <div className="grid sm:grid-cols-3 gap-3 mb-4">
               <div className="bg-[#122329] border border-teal-400/15 rounded-xl p-4">
-                <div className="font-mono text-[11px] tracking-[0.18em] uppercase text-[#5B8A8A] mb-1">{summary.last.phase === 'AWAITING_QUOTES' ? 'Esperando precios' : summary.last.isComplete === false ? 'Valor parcial' : 'Valor actual'}</div>
+                <div className="font-mono text-[11px] tracking-[0.18em] uppercase text-[#5B8A8A] mb-1">{summary.last.isComplete === false ? (Number.isFinite(summary.last.totals?.netUsd) ? 'Valor estimado' : 'Valor parcial') : 'Valor actual'}</div>
                 <div className="text-2xl font-black text-teal-400">{fmtUSD(summary.last.totals?.netUsd)}</div>
                 <div className="font-mono text-[12px] text-[#A8C8C8] mt-1">{fmtARS(summary.last.totals?.netArs)}</div>
               </div>
@@ -253,8 +244,12 @@ export default function PortfolioHistory() {
                     {row.isComplete === false && <div className="text-xs text-amber-300">
                       {row.phase === 'AWAITING_QUOTES' ? 'Posiciones guardadas · Esperando precios' : 'Cierre parcial'}
                       {row.phase !== 'AWAITING_QUOTES' && row.missing?.length ? ' · falta ' + [...new Set(row.missing.map((item) => item.ticker))].join(', ') : ''}
-                      {row.fallbackPrices?.length > 0 && <div>Precios de referencia: {row.fallbackPrices.map((q) => q.providerSymbol + ' (observado el ' + q.providerDate + ')').join(', ')}</div>}
+                      {row.fallbackPrices?.length > 0 && <div>Precios de referencia: {row.fallbackPrices.map((q) => q.providerSymbol + (q.referenceDate ? ' (cierre del ' + q.referenceDate : ' (observado el ' + q.providerDate) + ')').join(', ')}</div>}
+                      {Object.entries(row.estimatedRates ?? {}).map(([name, rate]) => (
+                        <div key={name}>{name.toUpperCase()} estimado con el cierre del {rate.referenceDate}</div>
+                      ))}
                     </div>}
+                    {row.calendar?.provisional && <div className="text-xs text-amber-300">Calendario provisorio</div>}
                   </div>
                   <div className="text-right sm:text-left font-bold text-teal-300">{fmtUSD(row.totals?.netUsd)}</div>
                   <div className="hidden sm:block font-mono text-[13px] text-[#A8C8C8]">{fmtARS(row.totals?.netArs)}</div>

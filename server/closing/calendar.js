@@ -10,10 +10,12 @@ export const CALENDAR_STATES = Object.freeze({
 // that retain trading. Every date in the covered year is classified by the
 // explicit exception table plus the weekday/weekend rule below.
 export const BYMA_CALENDAR = Object.freeze({
-  version: 'byma-trading-calendar-2026-v1',
-  years: Object.freeze([2026]),
+  version: 'byma-2026-ar-2027-provisional-v1',
+  years: Object.freeze([2026, 2027]),
+  provisionalYears: Object.freeze([2027]),
+  holidayBasis: 'https://www.argentina.gob.ar/sites/default/files/ley_27399_publicada_18-10_0.pdf',
   source: 'https://www.byma.com.ar/mercado/calendario-bursatil',
-  reviewedAt: '2026-09-17',
+  reviewedAt: '2026-12-11',
   notice: 'BYMA states that the calendar can change following official resolutions.',
 });
 
@@ -39,6 +41,24 @@ const SPECIAL_DATES = Object.freeze({
   '2026-12-24': Object.freeze({ state: CALENDAR_STATES.LIMITED_WITH_TRADING, reason: 'Nochebuena: sin liquidación; con negociación' }),
   '2026-12-25': Object.freeze({ state: CALENDAR_STATES.CLOSED, reason: 'Navidad' }),
   '2026-12-31': Object.freeze({ state: CALENDAR_STATES.CLOSED, reason: 'Sin negociación ni liquidación' }),
+  // BYMA confirms New Year. Remaining 2027 dates follow Law 27.399,
+  // articles 1 and 6, pending exchange-specific exceptions and decrees.
+  '2027-01-01': Object.freeze({ state: CALENDAR_STATES.CLOSED, reason: 'Año Nuevo' }),
+  '2027-02-08': Object.freeze({ state: CALENDAR_STATES.CLOSED, reason: 'Carnaval' }),
+  '2027-02-09': Object.freeze({ state: CALENDAR_STATES.CLOSED, reason: 'Carnaval' }),
+  '2027-03-24': Object.freeze({ state: CALENDAR_STATES.CLOSED, reason: 'Día de la Memoria' }),
+  '2027-03-26': Object.freeze({ state: CALENDAR_STATES.CLOSED, reason: 'Viernes Santo' }),
+  '2027-04-02': Object.freeze({ state: CALENDAR_STATES.CLOSED, reason: 'Día del Veterano y de los Caídos en Malvinas' }),
+  '2027-05-01': Object.freeze({ state: CALENDAR_STATES.CLOSED, reason: 'Día del Trabajador' }),
+  '2027-05-25': Object.freeze({ state: CALENDAR_STATES.CLOSED, reason: 'Revolución de Mayo' }),
+  '2027-06-20': Object.freeze({ state: CALENDAR_STATES.CLOSED, reason: 'Día de la Bandera' }),
+  '2027-06-21': Object.freeze({ state: CALENDAR_STATES.CLOSED, reason: 'Güemes (traslado del 17 de junio)' }),
+  '2027-07-09': Object.freeze({ state: CALENDAR_STATES.CLOSED, reason: 'Día de la Independencia' }),
+  '2027-08-16': Object.freeze({ state: CALENDAR_STATES.CLOSED, reason: 'San Martín (traslado del 17 de agosto)' }),
+  '2027-10-11': Object.freeze({ state: CALENDAR_STATES.CLOSED, reason: 'Diversidad Cultural (traslado del 12 de octubre)' }),
+  '2027-11-20': Object.freeze({ state: CALENDAR_STATES.CLOSED, reason: 'Soberanía Nacional' }),
+  '2027-12-08': Object.freeze({ state: CALENDAR_STATES.CLOSED, reason: 'Inmaculada Concepción' }),
+  '2027-12-25': Object.freeze({ state: CALENDAR_STATES.CLOSED, reason: 'Navidad' }),
 });
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
@@ -75,10 +95,16 @@ export function previousTradingSession(informationDate) {
   throw fail('CALENDAR_UNKNOWN');
 }
 
+export function provisionalCalendar(date) {
+  return BYMA_CALENDAR.provisionalYears.includes(Number(date.slice(0, 4)));
+}
+
 export function calendarTrace(informationDate, valuationDate) {
+  const provisional = provisionalCalendar(informationDate) || provisionalCalendar(valuationDate);
   return {
     version: BYMA_CALENDAR.version,
-    source: BYMA_CALENDAR.source,
+    provisional,
+    source: provisional ? BYMA_CALENDAR.holidayBasis : BYMA_CALENDAR.source,
     reviewedAt: BYMA_CALENDAR.reviewedAt,
     informationDate: classifyBymaDate(informationDate),
     valuationDate: classifyBymaDate(valuationDate),

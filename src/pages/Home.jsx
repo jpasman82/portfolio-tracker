@@ -4,7 +4,8 @@ import LogoutButton from '../components/LogoutButton';
 import { fetchAllPrices, getMepRate, getCclRate, getPriceMeta, isBondTicker } from '../utils/priceService';
 import { fetchRiskCountry } from '../utils/riskCountryService';
 import { BROKERS, createEmptyBrokerData } from '../utils/brokers';
-import { fetchPortfolioSnapshots } from '../utils/portfolioSnapshots';
+import { usePortfolioHistory } from '../utils/usePortfolioHistory';
+import ClosingNotice from '../components/ClosingNotice';
 import { fetchPortfolioValuation, refreshBrokerPrices } from '../utils/portfolioValuation';
 import {
   actualizacionCercaDelCierre,
@@ -68,20 +69,10 @@ export default function Home() {
   const [cable, setCable] = useState(null);
   const [riskCountry, setRiskCountry] = useState(null);
   const [tickerTape, setTickerTape] = useState([]);
-  const [portfolioSnapshots, setPortfolioSnapshots] = useState([]);
+  const history = usePortfolioHistory();
+  const portfolioSnapshots = history.snapshots;
   const [mercadoAbierto, setMercadoAbierto] = useState(() => esMercadoAbierto());
 
-
-  const refreshSnapshotHistory = async () => {
-    try {
-      const rows = await fetchPortfolioSnapshots();
-      setPortfolioSnapshots(rows);
-      return rows;
-    } catch (err) {
-      console.warn('[Home] Historial cartera:', err.message);
-      return [];
-    }
-  };
 
   const displayBalances = (valuation) => {
     const newBrokerData = createEmptyBrokerData();
@@ -134,7 +125,6 @@ export default function Home() {
       const timestamp = displayBalances(valuation);
       setLoading(false);
       if (!preview) {
-        refreshSnapshotHistory();
         fetchRiskCountry()
           .then(setRiskCountry)
           .catch((err) => console.warn('[Home] Riesgo pais:', err.message));
@@ -425,7 +415,7 @@ export default function Home() {
         </div>
       </div>
 
-      {sparklineRows.length > 0 && (
+      {(sparklineRows.length > 0 || history.unavailable || history.alerts.length > 0) && (
         <Link to="/evolucion" className="h-evolution-card relative z-10">
           <div className="h-evolution-head">
             <div>
@@ -437,6 +427,7 @@ export default function Home() {
             </div>
           </div>
           <PortfolioSparkline rows={sparklineRows} />
+          <ClosingNotice history={history} compact />
           <div className="h-evolution-foot">
             <span>{sparklineRows[0]?.date}</span>
             <span>{sparklineRows[sparklineRows.length - 1]?.date}</span>
