@@ -17,7 +17,13 @@ import {
 
 const KICKER = "font-mono text-[12px] tracking-[0.22em] uppercase text-teal-400 flex items-center gap-1.5 mb-1";
 
-const Home = lazy(() => import('./pages/Home'));
+const loadHome = () => import('./pages/Home');
+// Start downloading the landing screen while Firebase restores the session.
+// All account data still loads inside the authenticated routes.
+if (typeof window !== 'undefined' && window.location.pathname === '/') {
+  void loadHome().catch(() => {});
+}
+const Home = lazy(loadHome);
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const BrokerDetail = lazy(() => import('./pages/BrokerDetail'));
 const EventDetail = lazy(() => import('./pages/EventDetail'));

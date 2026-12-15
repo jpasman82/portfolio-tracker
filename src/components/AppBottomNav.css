@@ -110,3 +110,20 @@
     letter-spacing: 0.1em;
   }
 }
+
+@media (max-width: 600px) {
+  .app-bottom-nav {
+    grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(0, 1.32fr);
+    padding: 5px 3px max(5px, env(safe-area-inset-bottom));
+  }
+  .app-bottom-nav__item { min-height: 48px; padding: 0; }
+  .app-bottom-nav__item span {
+    font: 600 clamp(9px, 2.6vw, 11px)/1.25 system-ui, sans-serif;
+    letter-spacing: -.02em;
+    text-transform: none;
+    white-space: normal;
+    text-align: center;
+    overflow-wrap: anywhere;
+    overflow: visible;
+  }
+}

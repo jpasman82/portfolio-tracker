@@ -214,9 +214,9 @@ function toPriceRows(meta = {}, type, market = 'USD') {
     .filter((row) => row.ticker && (row.priceUsd > 0 || row.priceArs > 0));
 }
 
-async function fetchMap(endpoint, marketOpen) {
+async function fetchMap(endpoint, marketOpen, requestQuote) {
   try {
-    const request = () => bymaGet(endpoint, { signal: AbortSignal.timeout(6500) });
+    const request = () => requestQuote(endpoint);
     const data = await request().catch(async (error) => {
       if (error.status !== 429) throw error;
       const header = error.retryAfter;
@@ -283,10 +283,19 @@ export function fetchAllPrices({ force = false } = {}) {
 async function loadPrices(started, session, backup, id) {
   const marketOpen = esMercadoAbierto(started);
   const quotes = {};
-  // Fetch the main settlement for all groups before spending requests on fallbacks.
+  // Keep requests serial and at least one second apart, including retries.
+  // Count time spent waiting on the network towards that interval.
+  let nextStart = 0;
+  const requestQuote = async endpoint => {
+    const wait = nextStart - Date.now();
+    if (wait > 0) await pause(wait);
+    if (id !== sessionId) throw new Error('Sesión finalizada');
+    nextStart = Date.now() + 1000;
+    return bymaGet(endpoint, { signal: AbortSignal.timeout(6500) });
+  };
   for (const [group, endpoint] of Object.entries(EP)) {
-    if (group !== 'acciones') await pause(1000);
-    quotes[group] = await fetchMap(endpoint, marketOpen);
+    if (id !== sessionId) return {};
+    quotes[group] = await fetchMap(endpoint, marketOpen, requestQuote);
   }
   const { acciones: accionesData, cedears: cedearsData } = quotes;
   const bonosARSData = mergeQuoteData(quotes.bonosARS, quotes.bonosARS0001);
