@@ -1,9 +1,9 @@
 ﻿import NavigationSession from './components/NavigationSession';
-import { useState, useEffect, useSyncExternalStore } from 'react';
+import { useState, useEffect } from 'react';
 import { lazy, Suspense } from 'react';
-import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
-import { clearQuoteSession, quoteNotice, subscribeToQuotes } from './utils/priceService';
+import { clearQuoteSession } from './utils/priceService';
 import { auth } from './firebase/config';
 import {
   isPlatformAuthenticatorAvailable,
@@ -30,15 +30,6 @@ const Precios = lazy(() => import('./pages/Precios'));
 const YahooChart = lazy(() => import('./pages/YahooChart'));
 const Activos = lazy(() => import('./pages/Activos'));
 const LoanDetail = lazy(() => import('./pages/LoanDetail'));
-
-function QuoteNotice() {
-  const { pathname } = useLocation();
-  const notice = useSyncExternalStore(subscribeToQuotes, quoteNotice);
-  const usesQuotes = ['/', '/unificada', '/precios', '/maximos', '/rotaciones'].includes(pathname)
-    || pathname.startsWith('/broker/') || pathname.startsWith('/evento/');
-  if (!usesQuotes || !notice) return null;
-  return <p role="status" className="text-center text-sm text-amber-200 px-4 py-2 bg-[#122329]">{notice}</p>;
-}
 
 function RouteLoading() {
   return (
@@ -283,7 +274,6 @@ export default function App() {
       {user && showSetup && (
         <BiometricSetupModal user={user} onDone={() => setShowSetup(false)} />
       )}
-      {user && <QuoteNotice />}
       <NavigationSession key={user?.uid} enabled={Boolean(user)}>
         <Suspense fallback={<RouteLoading />}>
           <Routes>
