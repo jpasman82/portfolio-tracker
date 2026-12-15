@@ -2,7 +2,7 @@ import { readBrokerPositions, invalidateBrokerPositions } from './brokerPosition
 import { runTransaction } from 'firebase/firestore';
 import { auth, db } from '../firebase/config';
 import { parseNum } from './numberFormat';
-import { fetchAllPrices, getBrokerLivePrice, getCclRate, getQuoteStatus, getMepRate, getPriceMeta, isBondTicker } from './priceService';
+import { fetchAllPrices, getBrokerLivePrice, getCclRate, getQuoteStatus, getMepRate, getPriceMeta, getBrokerPriceMeta, isBondTicker } from './priceService';
 import { isUsdBroker } from './brokers';
 import { esMercadoAbierto } from './marketHours';
 import { buildPortfolioValuation } from './portfolioValuationCore';
@@ -108,13 +108,21 @@ function valuePositions(snapshot) {
   const positions = snapshot.docs.map(document => {
     const data = document.data();
     const savedAt = Date.parse(data.lastUpdated) || 0;
-    if (!status.backup || isUsdBroker(document.id) || !mepRate || !(status.mepAt >= savedAt)) return { id: document.id, data };
-    // Display only. Newer edits, quantities and debts always belong to the broker.
+    if (!status.backup) return { id: document.id, data };
+    const isUSD = isUsdBroker(document.id);
+    const fx = mepRate > 0 && (status.mepAt >= savedAt || (status.closed && status.mepClose));
+    // Display only: confirmed closes outrank intraday prices; quantities and
+    // debts always belong to the broker. Unconfirmed references never replace
+    // a newer positive saved price.
+    const priceMap = Object.fromEntries(Object.entries(priceMeta).map(([ticker, row]) => [ticker, row.price]));
     const assets = (data.assets ?? []).map(asset => {
-      const row = priceMeta[asset.ticker?.trim().toUpperCase()];
-      return row?.at >= savedAt && row.priceUsd !== undefined ? { ...asset, price: row.price } : asset;
+      const ticker = asset.ticker?.trim().toUpperCase();
+      const row = getBrokerPriceMeta(ticker, isUSD);
+      if (!row || (!isUSD && !fx && row.source !== 'close' && parseNum(asset.price) > 0) || !(row.at >= savedAt || (status.closed && row.source === 'close') || !(parseNum(asset.price) > 0))) return asset;
+      const price = getBrokerLivePrice(ticker, priceMap, { isUSD, mepRate: fx ? mepRate : null });
+      return price > 0 ? { ...asset, price } : asset;
     });
-    return { id: document.id, data: { ...data, assets, usdRate: mepRate } };
+    return { id: document.id, data: { ...data, assets, ...(!isUSD && fx ? { usdRate: mepRate } : {}) } };
   });
   const valuation = buildPortfolioValuation(positions, {
     mepRate, cableRate, priceMeta,

@@ -1,7 +1,7 @@
 ﻿import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import LogoutButton from '../components/LogoutButton';
-import { fetchAllPrices, getQuoteStatus, getMepRate, getCclRate, getPriceMeta, isBondTicker } from '../utils/priceService';
+import { fetchAllPrices, needsClosingRefresh, getQuoteStatus, getMepRate, getCclRate, getPriceMeta, isBondTicker } from '../utils/priceService';
 import { fetchRiskCountry } from '../utils/riskCountryService';
 import { BROKERS, createEmptyBrokerData } from '../utils/brokers';
 import { usePortfolioHistory } from '../utils/usePortfolioHistory';
@@ -220,6 +220,7 @@ export default function Home() {
         const abierto = esMercadoAbierto();
         setMercadoAbierto(abierto);
         if (abierto) await handleUpdatePrices(true);
+        else if (needsClosingRefresh()) await fetchBalances();
         if (refreshActivo) programarProximoRefresh();
       }, msHastaProximoMinuto());
     };

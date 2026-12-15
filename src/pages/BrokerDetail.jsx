@@ -3,7 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { invalidateBrokerPositions } from '../utils/brokerPositions';
 import { db } from '../firebase/config';
-import { fetchAllPrices, getPriceMeta, getQuoteStatus, isBondTicker, getMepRate, getCclRate, getBrokerLivePrice } from '../utils/priceService';
+import { fetchAllPrices, getBrokerPriceMeta, getQuoteStatus, isBondTicker, getMepRate, getCclRate, getBrokerLivePrice } from '../utils/priceService';
 import { getBrokerName, isUsdBroker } from '../utils/brokers';
 import { formatDecimals, formatInput, formatPrice, normalizeTypedInput, parseNum } from '../utils/numberFormat';
 
@@ -59,7 +59,10 @@ function BrokerPosition({ id }) {
             quantity: a.quantity?.toString().replace('.', ',') || '',
             price: formatPrice((() => {
               const ticker = a.ticker?.toUpperCase().trim();
-              if (getQuoteStatus().backup && !(getPriceMeta()[ticker]?.at >= (Date.parse(data.lastUpdated) || 0))) return a.price;
+              const status = getQuoteStatus();
+              const row = getBrokerPriceMeta(ticker, isUSD);
+              if (status.backup && !(row?.at >= (Date.parse(data.lastUpdated) || 0))
+                && !(status.closed && row?.source === 'close') && parseNum(a.price) > 0) return a.price;
               const livePrice = getBrokerLivePrice(ticker, livePrices, { isUSD, mepRate: liveMepRate });
               return livePrice ?? a.price;
             })()),
@@ -73,7 +76,7 @@ function BrokerPosition({ id }) {
         setLoading(false);
         const livePrices = await quotes;
         if (active && !editStarted.current) displayPosition(livePrices,
-          getQuoteStatus().mepAt >= (Date.parse(data.lastUpdated) || 0) ? getMepRate() : null);
+          (getQuoteStatus().mepAt >= (Date.parse(data.lastUpdated) || 0) || (getQuoteStatus().closed && getQuoteStatus().mepClose)) ? getMepRate() : null);
       } catch (error) {
         if (active) setLoadError(true);
         console.error('[BrokerDetail] No se pudo cargar la posición:', error);

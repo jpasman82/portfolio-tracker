@@ -4,7 +4,7 @@ import StrategyLedgerCard from '../features/strategies/StrategyLedgerCard';
 import { deleteLegacyStrategy } from '../features/strategies/strategyRepository';
 import { Link } from 'react-router-dom';
 import LogoutButton from '../components/LogoutButton';
-import { subscribeToQuotes } from '../utils/priceService';
+import { subscribeToQuotes, needsClosingRefresh } from '../utils/priceService';
 import { loadStrategyEvents, recentStrategyEvents } from '../features/strategies/strategyList';
 import StrategyPriceSource from '../features/strategies/StrategyPriceSource';
 import { parseNum } from '../utils/numberFormat';
@@ -73,7 +73,7 @@ export default function Dashboard() {
 
       if (marketOpen) {
         await refreshStrategies();
-      } else if (esDespuesDelCierre(now) && postCloseRefreshDateRef.current !== fechaMercadoKey(now)) {
+      } else if (needsClosingRefresh(now) || (esDespuesDelCierre(now) && postCloseRefreshDateRef.current !== fechaMercadoKey(now))) {
         postCloseRefreshDateRef.current = fechaMercadoKey(now);
         await refreshStrategies();
       }
