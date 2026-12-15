@@ -36,7 +36,7 @@ export default function EvolutionChart({ rows, currency }) {
         {points.filter(Boolean).map((point) => (
           <g key={point.row.id || point.row.date}>
             <circle cx={point.x} cy={point.y} r="5" fill="#080F12" stroke={point.row.isComplete === false ? '#FBBF24' : '#2DD4BF'} strokeWidth="3" />
-            <title>{`${point.row.date}${point.row.isComplete === false ? ' (parcial)' : ''}: ${currency === 'ARS' ? fmtARS(point.value) : fmtUSD(point.value)}`}</title>
+            <title>{`${point.row.date}${point.row.historyType === 'manual-baseline' ? ' (manual)' : point.row.isComplete === false ? ' (parcial)' : ''}: ${currency === 'ARS' ? fmtARS(point.value) : fmtUSD(point.value)}`}</title>
           </g>
         ))}
       </svg>

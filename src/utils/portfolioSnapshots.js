@@ -1,4 +1,5 @@
 import { collection, doc, getDocs, orderBy, query, serverTimestamp, setDoc } from 'firebase/firestore';
+import { selectHistoryRows } from './portfolioHistoryRows';
 import { createSessionRead } from './sessionRead';
 import { db } from '../firebase/config';
 
@@ -8,12 +9,17 @@ const MANUAL_BASELINE_COLLECTION = 'portfolioManualBaselines';
 export async function saveManualPortfolioSnapshot({
   date,
   netUsd,
-  mepRate = 0,
+  mepRate = null,
 } = {}) {
-  const parsedUsd = Number(netUsd) || 0;
-  const parsedMep = Number(mepRate) || 0;
-  if (!date) throw new Error('Falta la fecha del registro.');
-  if (parsedUsd <= 0) throw new Error('El valor USD tiene que ser mayor a cero.');
+  const parsedUsd = Number(netUsd);
+  const parsedMep = mepRate == null || mepRate === '' ? null : Number(mepRate);
+  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)
+    || !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date) {
+    throw new Error('Ingresá una fecha válida.');
+  }
+  if (!Number.isFinite(parsedUsd) || parsedUsd <= 0) throw new Error('El valor USD tiene que ser mayor a cero.');
+  if (parsedMep !== null && (!Number.isFinite(parsedMep) || parsedMep <= 0
+    || !Number.isFinite(parsedUsd * parsedMep))) throw new Error('Ingresá un MEP válido o dejalo vacío.');
 
   const payload = {
     date,
@@ -28,9 +34,9 @@ export async function saveManualPortfolioSnapshot({
       assetsUsd: parsedUsd,
       debtUsd: 0,
       netUsd: parsedUsd,
-      assetsArs: parsedMep > 0 ? parsedUsd * parsedMep : 0,
+      assetsArs: parsedMep !== null ? parsedUsd * parsedMep : null,
       debtArs: 0,
-      netArs: parsedMep > 0 ? parsedUsd * parsedMep : 0,
+      netArs: parsedMep !== null ? parsedUsd * parsedMep : null,
     },
     brokers: [],
     assets: [],
@@ -43,7 +49,8 @@ export async function saveManualPortfolioSnapshot({
 }
 
 const historyRead = createSessionRead(loadHistory, 60_000);
-export const fetchPortfolioSnapshots = historyRead.read;
+export const fetchPortfolioHistoryRecords = historyRead.read;
+export const fetchPortfolioSnapshots = async options => (await fetchPortfolioHistoryRecords(options)).snapshots;
 
 async function loadHistory() {
   const ordered = (name) => query(collection(db, name), orderBy('date', 'asc'));
@@ -57,9 +64,11 @@ async function loadHistory() {
   if (manualResult.status === 'rejected') {
     console.warn('[portfolioSnapshots] Manual baselines unavailable:', manualResult.reason?.message || 'unknown error');
   }
-  const byDate = new Map(manual.docs.map((document) => [document.id,
-    { ...document.data(), id: `manual:${document.id}`, historyType: 'manual-baseline' }]));
-  for (const document of official.docs) byDate.set(document.id,
-    { ...document.data(), id: `official:${document.id}`, historyType: 'official' });
-  return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
+  const manualRows = manual.docs.map(document =>
+    ({ ...document.data(), date: document.id, id: `manual:${document.id}`, historyType: 'manual-baseline' }));
+  const officialRows = official.docs.map(document =>
+    ({ ...document.data(), date: document.id, id: `official:${document.id}`, historyType: 'official' }));
+  return { official: officialRows, manual: manualRows,
+    manualUnavailable: manualResult.status === 'rejected',
+    snapshots: selectHistoryRows(officialRows, manualRows) };
 }

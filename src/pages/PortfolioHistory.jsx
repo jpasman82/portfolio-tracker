@@ -6,6 +6,7 @@ import LogoutButton from '../components/LogoutButton';
 import { usePortfolioHistory } from '../utils/usePortfolioHistory';
 import ClosingNotice from '../components/ClosingNotice';
 import { saveManualPortfolioSnapshot } from '../utils/portfolioSnapshots';
+import { hasCompleteOfficialValuation } from '../utils/portfolioHistoryRows';
 import { parseNum } from '../utils/numberFormat';
 
 const KICKER = "font-mono text-[12px] tracking-[0.22em] uppercase text-teal-400 flex items-center gap-1.5";
@@ -73,6 +74,7 @@ export default function PortfolioHistory() {
   const [currency, setCurrency] = useNavigationState('currency', 'USD');
   const [range, setRange] = useNavigationState('range', '30D');
   const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
   const [baselineDate, setBaselineDate] = useState(() => yesterdayKey());
   const [baselineUsd, setBaselineUsd] = useState('');
   const [baselineMep, setBaselineMep] = useState('');
@@ -95,14 +97,26 @@ export default function PortfolioHistory() {
   const saveBaseline = async () => {
     setSavingBaseline(true);
     setError('');
+    setSuccess('');
     try {
-      await saveManualPortfolioSnapshot({
+      const saved = await saveManualPortfolioSnapshot({
         date: baselineDate,
         netUsd: parseInputNumber(baselineUsd),
-        mepRate: parseInputNumber(baselineMep),
+        mepRate: baselineMep.trim() ? parseInputNumber(baselineMep) : null,
       });
       setBaselineUsd('');
-      await loadSnapshots();
+      setBaselineMep('');
+      const result = await loadSnapshots();
+      const official = result?.official.find(row => row.date === baselineDate);
+      const verifiedManual = result?.manual.find(row => row.date === saved.date
+        && row.totals?.netUsd === saved.totals.netUsd && row.rates?.mep === saved.rates.mep);
+      if (!verifiedManual || result.manualUnavailable) {
+        setSuccess('Referencia guardada. No se pudo verificar el historial actualizado.');
+      } else if (hasCompleteOfficialValuation(official)) {
+        setSuccess('Referencia guardada. El cierre automático completo de esa fecha sigue siendo prioritario.');
+      } else {
+        setSuccess(`Valuación manual del ${baselineDate.split('-').reverse().join('/')} guardada.`);
+      }
     } catch (err) {
       setError(`No se pudo guardar la referencia: ${err.message}`);
     } finally {
@@ -131,7 +145,13 @@ export default function PortfolioHistory() {
       </div>
 
       <div className="relative z-10">
-        <ClosingNotice history={history} />
+        <ClosingNotice history={history} onCompleteManually={savingBaseline ? undefined : date => {
+          setBaselineDate(date);
+          setError('');
+          setSuccess('');
+        }} />
+        {success && <div role="status" className="bg-teal-400/10 border border-teal-400/25 text-teal-200 rounded-xl px-4 py-3 text-sm mb-4">{success}</div>}
+        {history.manualUnavailable && <div role="alert" className="text-amber-200 text-sm mb-4">No se pudieron consultar las referencias manuales.</div>}
         {(error || history.historyError) && (
           <div className="bg-red-400/10 border border-red-400/25 text-red-300 rounded-xl px-4 py-3 font-mono text-[12px] tracking-[0.08em] uppercase mb-4">
             {error || 'No se pudo cargar el historial completo.'}
@@ -144,6 +164,7 @@ export default function PortfolioHistory() {
               <label className="block font-mono text-[10px] tracking-[0.18em] uppercase text-[#5B8A8A] mb-1">Fecha</label>
               <input
                 type="date"
+                disabled={savingBaseline}
                 value={baselineDate}
                 onChange={(event) => setBaselineDate(event.target.value)}
                 className="w-full px-3 py-2.5 bg-[#0C1518] border border-teal-400/15 text-[#F0FAFA] rounded-lg text-sm outline-none"
@@ -154,6 +175,7 @@ export default function PortfolioHistory() {
               <input
                 type="text"
                 inputMode="decimal"
+                disabled={savingBaseline}
                 placeholder="110000"
                 value={baselineUsd}
                 onChange={(event) => setBaselineUsd(event.target.value)}
@@ -165,6 +187,7 @@ export default function PortfolioHistory() {
               <input
                 type="text"
                 inputMode="decimal"
+                disabled={savingBaseline}
                 placeholder="1430"
                 value={baselineMep}
                 onChange={(event) => setBaselineMep(event.target.value)}
@@ -176,7 +199,7 @@ export default function PortfolioHistory() {
               disabled={savingBaseline}
               className="font-mono text-[11px] uppercase tracking-[0.12em] px-4 py-2.5 bg-teal-400/10 border border-teal-400/20 hover:border-teal-400/50 text-teal-400 rounded-lg transition-colors disabled:opacity-60"
             >
-              {savingBaseline ? 'Guardando...' : 'Guardar referencia'}
+              {savingBaseline ? 'Guardando...' : 'Guardar valuación'}
             </button>
           </div>
         </div>
@@ -194,7 +217,7 @@ export default function PortfolioHistory() {
           <>
             <div className="grid sm:grid-cols-3 gap-3 mb-4">
               <div className="bg-[#122329] border border-teal-400/15 rounded-xl p-4">
-                <div className="font-mono text-[11px] tracking-[0.18em] uppercase text-[#5B8A8A] mb-1">{summary.last.isComplete === false ? (Number.isFinite(summary.last.totals?.netUsd) ? 'Valor estimado' : 'Valor parcial') : 'Valor actual'}</div>
+                <div className="font-mono text-[11px] tracking-[0.18em] uppercase text-[#5B8A8A] mb-1">{summary.last.historyType === 'manual-baseline' ? 'Referencia manual' : summary.last.isComplete === false ? (Number.isFinite(summary.last.totals?.netUsd) ? 'Valor estimado' : 'Valor parcial') : 'Valor actual'}</div>
                 <div className="text-2xl font-black text-teal-400">{fmtUSD(summary.last.totals?.netUsd)}</div>
                 <div className="font-mono text-[12px] text-[#A8C8C8] mt-1">{fmtARS(summary.last.totals?.netArs)}</div>
               </div>
@@ -241,6 +264,7 @@ export default function PortfolioHistory() {
               {filteredSnapshots.slice().reverse().map((row) => (
                 <div key={row.id || row.date} className="grid grid-cols-[1fr_auto] sm:grid-cols-[140px_1fr_1fr_100px] gap-3 items-center px-4 py-3 border-b border-teal-400/5 last:border-b-0">
                   <div className="font-mono text-[13px] font-bold text-[#F0FAFA]">{row.date}
+                    {row.historyType === 'manual-baseline' && <div className="text-xs text-teal-300">Referencia manual{!Number.isFinite(row.rates?.mep) ? ' · MEP pendiente' : ''}</div>}
                     {row.isComplete === false && <div className="text-xs text-amber-300">
                       {row.phase === 'AWAITING_QUOTES' ? 'Posiciones guardadas · Esperando precios' : 'Cierre parcial'}
                       {row.phase !== 'AWAITING_QUOTES' && row.missing?.length ? ' · falta ' + [...new Set(row.missing.map((item) => item.ticker))].join(', ') : ''}

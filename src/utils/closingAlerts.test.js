@@ -28,3 +28,11 @@ describe('Buenos Aires close notifications', () => {
     ]);
   });
 });
+
+it('clears the missing-valuation alert only for dates covered by a valid manual reference', () => {
+  const dates = [{ date: '2026-12-04', finalAttempt: false }, { date: '2026-12-07', finalAttempt: false }];
+  const partial = [{ date: dates[0].date, historyType: 'official', isComplete: false, totals: { netUsd: null } }];
+  const manual = [{ date: dates[0].date, historyType: 'manual-baseline', totals: { netUsd: 100, netArs: null } },
+    { date: dates[1].date, historyType: 'manual-baseline', totals: { netUsd: 0 } }];
+  expect(closingAlerts(dates, partial, manual)).toEqual([{ date: dates[1].date, finalAttempt: false, reason: 'Sin registro', symbols: [] }]);
+});

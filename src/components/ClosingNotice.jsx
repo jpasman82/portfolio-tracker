@@ -1,6 +1,6 @@
 import { provisionalCalendar } from '../../server/closing/calendar.js';
 
-export default function ClosingNotice({ history, compact = false }) {
+export default function ClosingNotice({ history, compact = false, onCompleteManually }) {
   const { alerts, unavailable, today } = history;
   const provisional = !compact && provisionalCalendar(today);
   if (!unavailable && !alerts.length && !provisional) return null;
@@ -14,6 +14,10 @@ export default function ClosingNotice({ history, compact = false }) {
           <strong>{date.split('-').reverse().join('/')} · {reason}</strong>
           {finalAttempt && <span> · Última ventana hasta las 20 h</span>}
           {!compact && symbols.length > 0 && <p>Faltan precios de cierre de {symbols.join(', ')}.</p>}
+          {!compact && onCompleteManually && (
+            <button type="button" onClick={() => onCompleteManually(date)}
+              className="mt-1 underline font-semibold">Completar manualmente</button>
+          )}
         </div>
       ))}
       {compact && alerts.length > 0 && <span>{alerts.length > 1 ? alerts.length + ' cierres pendientes · ' : ''}Ver detalle →</span>}

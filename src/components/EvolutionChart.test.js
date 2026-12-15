@@ -29,3 +29,9 @@ describe('historical valuation display', () => {
     expect(render([row('2026-11-30', null, false)])).toContain('Valuación pendiente');
   });
 });
+
+it('identifies manual values on the chart and leaves a missing ARS value as a gap', () => {
+  const reference = { date: '2026-12-04', historyType: 'manual-baseline', totals: { netUsd: 100, netArs: null } };
+  expect(render([reference])).toContain('2026-12-04 (manual)');
+  expect(renderToStaticMarkup(createElement(EvolutionChart, { rows: [reference], currency: 'ARS' }))).toContain('Valuación pendiente');
+});

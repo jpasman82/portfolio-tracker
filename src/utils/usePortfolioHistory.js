@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { collection, documentId, onSnapshot, query, where } from 'firebase/firestore';
 import { db } from '../firebase/config';
-import { fetchPortfolioSnapshots } from './portfolioSnapshots';
+import { fetchPortfolioHistoryRecords } from './portfolioSnapshots';
+import { applyLiveOfficialRows, selectHistoryRows } from './portfolioHistoryRows';
 import { closingAlerts, closingWindow } from './closingAlerts';
 
 export function usePortfolioHistory() {
-  const [rows, setRows] = useState([]);
+  const [records, setRecords] = useState({ official: [], manual: [], snapshots: [], manualUnavailable: false });
   const [loading, setLoading] = useState(true);
   const [historyError, setHistoryError] = useState(false);
   const [windowState, setWindowState] = useState(closingWindow);
@@ -13,10 +14,13 @@ export function usePortfolioHistory() {
   const key = windowState.dates.map(entry => entry.date).join(',');
   const reload = useCallback(async () => {
     try {
-      setRows(await fetchPortfolioSnapshots());
+      const result = await fetchPortfolioHistoryRecords();
+      setRecords(result);
       setHistoryError(false);
+      return result;
     } catch {
       setHistoryError(true);
+      return null;
     } finally {
       setLoading(false);
     }
@@ -45,13 +49,11 @@ export function usePortfolioHistory() {
 
   const verified = live?.key === key && !live.unavailable;
   const snapshots = useMemo(() => {
-    if (!verified) return rows;
-    const watched = new Set(key.split(','));
-    const updated = new Map(rows.filter(row => row.historyType !== 'official' || !watched.has(row.date)).map(row => [row.date, row]));
-    for (const row of live.rows) updated.set(row.date, row);
-    return [...updated.values()].sort((a, b) => a.date.localeCompare(b.date));
-  }, [rows, verified, live, key]);
-  const alerts = verified ? closingAlerts(windowState.dates, live.rows) : [];
+    if (!verified) return records.snapshots;
+    const official = applyLiveOfficialRows(records.official, key.split(','), live.rows);
+    return selectHistoryRows(official, records.manual);
+  }, [records, verified, live, key]);
+  const alerts = verified ? closingAlerts(windowState.dates, live.rows, records.manual) : [];
   const unavailable = !key || (live?.key === key && live.unavailable);
-  return { snapshots, loading, reload, historyError, alerts, unavailable, today: windowState.today };
+  return { snapshots, loading, reload, historyError, manualUnavailable: records.manualUnavailable, alerts, unavailable, today: windowState.today };
 }

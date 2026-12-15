@@ -349,7 +349,7 @@ export default function Home() {
           </div>
           {comparisonSnapshot && (
             <div className="h-daily-change mt-3">
-              <span className="h-daily-label">vs {comparisonSnapshot.date}{comparisonSnapshot.isComplete === false ? ' · cierre parcial' : ''}</span>
+              <span className="h-daily-label">vs {comparisonSnapshot.date}{comparisonSnapshot.historyType === 'manual-baseline' ? ' · referencia manual' : comparisonSnapshot.isComplete === false ? ' · cierre parcial' : ''}</span>
               <span className={`h-daily-value ${dailyDeltaUsd >= 0 ? 'is-up' : 'is-down'}`}>
                 {formatUsdSigned(dailyDeltaUsd)} · {formatPctSigned(dailyDeltaPct)}
               </span>
