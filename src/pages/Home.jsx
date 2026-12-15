@@ -1,7 +1,7 @@
-﻿import { useState, useEffect } from 'react';
+﻿import { useState, useEffect, useMemo, useSyncExternalStore } from 'react';
 import { Link } from 'react-router-dom';
 import LogoutButton from '../components/LogoutButton';
-import { fetchAllPrices, needsClosingRefresh, getQuoteStatus, getMepRate, getCclRate, getPriceMeta, isBondTicker } from '../utils/priceService';
+import { fetchAllPrices, needsClosingRefresh, getQuoteStatus, getMepRate, getCclRate, getPriceRows, subscribeToQuotes } from '../utils/priceService';
 import { fetchRiskCountry } from '../utils/riskCountryService';
 import { BROKERS, createEmptyBrokerData } from '../utils/brokers';
 import { usePortfolioHistory } from '../utils/usePortfolioHistory';
@@ -14,6 +14,7 @@ import {
   esMercadoAbierto,
   fechaMercadoKey,
 } from '../utils/marketHours';
+import { marketTape } from '../utils/marketTape';
 import './Home.css';
 
 const MS_POR_MINUTO = 60 * 1000;
@@ -69,7 +70,8 @@ export default function Home() {
   const [mep, setMep] = useState(null);
   const [cable, setCable] = useState(null);
   const [riskCountry, setRiskCountry] = useState(null);
-  const [tickerTape, setTickerTape] = useState([]);
+  const [heldSymbols, setHeldSymbols] = useState(() => new Set());
+  const priceRows = useSyncExternalStore(subscribeToQuotes, getPriceRows);
   const history = usePortfolioHistory({ recent: true });
   const portfolioSnapshots = history.snapshots;
   const [mercadoAbierto, setMercadoAbierto] = useState(() => esMercadoAbierto());
@@ -88,7 +90,7 @@ export default function Home() {
         updated: broker.lastUpdated ? new Date(broker.lastUpdated) : null,
       };
       broker.assets.forEach(asset => {
-        if (!asset.isBond && isBondTicker(asset.ticker) === false) heldTickers.add(asset.ticker);
+        if (asset.ticker) heldTickers.add(asset.ticker);
       });
       broker.missingPrices.forEach(ticker => missingPrices.add(ticker));
       if (broker.lastUpdated) latestTimestamp = Math.max(latestTimestamp, new Date(broker.lastUpdated).getTime());
@@ -98,13 +100,7 @@ export default function Home() {
     setBrokerData(newBrokerData);
     setMep(getMepRate());
     setCable(getCclRate());
-    const priceMeta = getPriceMeta();
-    setTickerTape(
-      [...heldTickers]
-        .map((ticker) => ({ ticker, changePercent: priceMeta[ticker]?.changePercent, currency: priceMeta[ticker]?.variationCurrency }))
-        .filter((item) => Number.isFinite(item.changePercent))
-        .sort((a, b) => a.changePercent - b.changePercent)
-    );
+    setHeldSymbols(heldTickers);
 
     if (latestTimestamp > 0) {
       const d = new Date(latestTimestamp);
@@ -242,7 +238,10 @@ export default function Home() {
 
   const brokers = BROKERS.map((broker) => ({ ...broker, ...brokerData[broker.id] }));
 
-  const tickerTapeItems = tickerTape.length > 0 ? [...tickerTape, ...tickerTape] : [];
+  const tickerTape = useMemo(() => marketTape(heldSymbols, priceRows, portfolioSnapshots),
+    [heldSymbols, priceRows, portfolioSnapshots]);
+  const pendingClose = priceRows.some(row => row.source === 'trade' && heldSymbols.has(row.ticker));
+  const tickerTapeItems = [...tickerTape, ...tickerTape];
 
   const totalActivos = brokers.reduce((sum, b) => sum + (b.assetsTotal || 0), 0);
   const totalDeuda   = brokers.reduce((sum, b) => sum + (b.debt || 0), 0);
@@ -362,7 +361,7 @@ export default function Home() {
             </span>
           </div>
           <div className="h-last-update font-mono text-[12px] tracking-[0.12em] uppercase text-[#A8C8C8] mt-2">
-            {latestGlobalUpdate}
+            {latestGlobalUpdate}{pendingClose && ' · Cierre pendiente'}
           </div>
           {comparisonSnapshot && (
             <div className="h-daily-change mt-3">
@@ -456,18 +455,16 @@ export default function Home() {
         <div className="h-ticker-label">Mercado</div>
         <div className="h-ticker-viewport">
           {tickerTapeItems.length === 0 ? (
-            <span className="h-ticker-flat">Variaciones no disponibles</span>
+            <span className="h-ticker-flat">Sin cotizaciones disponibles</span>
           ) : (
-            <div className="h-ticker-track">
+            <div className="h-ticker-track" style={{ animationDuration: Math.max(12, tickerTape.length * (pendingClose ? 2.4 : 1.8)) + 's' }}>
               {tickerTapeItems.map((item, index) => {
-                const positive = item.changePercent > 0;
-                const neutral = item.changePercent === 0;
+                const direction = item.change > 0 ? 'up' : item.change < 0 ? 'down' : 'flat';
                 return (
-                  <div key={`${item.ticker}-${index}`} className="h-ticker-item">
+                  <div key={`${item.ticker}-${index}`} className="h-ticker-item" aria-hidden={index >= tickerTape.length}>
                     <span className="h-ticker-symbol">{item.ticker}</span>
-                    <span className={positive ? 'h-ticker-up' : neutral ? 'h-ticker-flat' : 'h-ticker-down'}>
-                      {positive ? '+' : ''}{item.changePercent.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%{item.currency === 'ARS' ? ' ARS' : ''}
-                    </span>
+                    <span className={`h-ticker-${direction}`}>{item.label}</span>
+                    {item.dateLabel && <span className="h-ticker-date">{item.dateLabel}</span>}
                   </div>
                 );
               })}

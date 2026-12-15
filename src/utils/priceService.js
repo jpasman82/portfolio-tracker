@@ -1,6 +1,6 @@
 // src/utils/priceService.js
 
-import { confirmedCloseBook, marketBook, mergeBooks, selectClosedBook, validPrice } from '../../shared/marketBook.js';
+import { confirmedCloseBook, marketBook, mergeBooks, selectClosedBook, sessionTrades, validPrice } from '../../shared/marketBook.js';
 import { bymaGet } from './bymaService';
 import { esMercadoAbierto, esDiaHabil, esDespuesDelCierre, fechaMercadoKey } from './marketHours';
 
@@ -45,12 +45,12 @@ export function prepareQuotes() {
   const id = sessionId;
   try {
     const local = mergeBooks([JSON.parse(localStorage.getItem(storageKey))]);
-    if ((local.at || local.closes?.at) && !lastBatch) publish(local, { backup: true });
+    if ((local.at || local.closes?.at || local.trades?.at) && !lastBatch) publish(local, { backup: true });
   } catch { /* Storage can be unavailable. */ }
   backupPending = import('./quoteBackup').then(module => module.readQuoteBackup()).then(book => {
     if (id !== sessionId || (lastBatch && !lastBatch.backup && bymaAvailable(new Date()))) return;
     const merged = mergeBooks([book, latestBook]);
-    if (merged.at || merged.closes?.at) publish(merged, { backup: true });
+    if (merged.at || merged.closes?.at || merged.trades?.at) publish(merged, { backup: true });
   }).catch(() => {}).finally(() => {
     if (id === sessionId) backupPending = null;
   });
@@ -101,6 +101,9 @@ export function getPreviousQuotes() {
 }
 
 export function quoteNotice() {
+  if (!esMercadoAbierto(new Date()) && _priceRows.some(row => row.source === 'trade')) {
+    return 'Mercado cerrado · Últimas operaciones donde falta el cierre';
+  }
   if (!esMercadoAbierto(new Date()) && savedBook?.closes?.at) {
     const closeDate = new Date(savedBook.closes.at).toLocaleDateString('es-AR', {
       timeZone: 'America/Argentina/Buenos_Aires', day: '2-digit', month: '2-digit',
@@ -157,6 +160,8 @@ function referencePrice(item, marketOpen) {
 
   // BYMA's `trade` can differ from the official close after the session ends.
   if (marketOpen && trade) return trade;
+  // Dated executions are selected separately after checking the session and count.
+  if (!marketOpen && item.Date) return closing || previousClose;
   return closing || previousClose || trade || bestPurchase;
 }
 
@@ -181,7 +186,9 @@ function toDollarMetaMap(meta = {}, currentFx, previousFx) {
   const map = {};
   for (const [symbol, item] of Object.entries(meta)) {
     const priceUsd = currentFx ? item.price / currentFx : null;
-    const previousCloseUsd = previousFx && item.at === savedBook.mep?.at && item.previousClose ? item.previousClose / previousFx : null;
+    const sameSession = item.at === savedBook.mep?.at || (item.source && savedBook.mep?.source
+      && fechaMercadoKey(new Date(item.at)) === fechaMercadoKey(new Date(savedBook.mep.at)));
+    const previousCloseUsd = previousFx && sameSession && item.previousClose ? item.previousClose / previousFx : null;
     const hasUsdComparison = priceUsd !== null && previousCloseUsd !== null;
 
     map[symbol] = {
@@ -305,9 +312,11 @@ async function loadPrices(started, session, backup, id) {
   const at = Date.now();
   const batch = marketBook({ acciones: accionesData.meta, cedears: cedearsData.meta,
     bonosARS: bonosARSData.meta, bonosUSD: bonosUSDData.meta, bonosEXT: bonosEXTData.meta }, at);
-  batch.closes = confirmedCloseBook({ acciones: accionesData.items, cedears: cedearsData.items,
-    bonosARS: bonosARSData.items, bonosUSD: bonosUSDData.items, bonosEXT: bonosEXTData.items }, started.getTime());
-  if (!Object.keys(batch.groups).length) {
+  const raw = { acciones: accionesData.items, cedears: cedearsData.items,
+    bonosARS: bonosARSData.items, bonosUSD: bonosUSDData.items, bonosEXT: bonosEXTData.items };
+  batch.closes = confirmedCloseBook(raw, started.getTime());
+  batch.trades = sessionTrades(raw, at);
+  if (!Object.keys(batch.groups).length && !Object.keys(batch.trades.groups).length) {
     await backup;
     if (sessionId !== id) return {};
     if (!marketOpen && latestBook && !lastBatch?.closed) publish(latestBook, { backup: true });
@@ -375,7 +384,8 @@ function publish(book, status) {
   _priceRows = rows.flatMap(args => toPriceRows(...args));
   _usdBondSymbols = new Set([...Object.keys(bonosUSD), ...Object.keys(bonosEXT)]);
   lastFailure = false;
-  lastBatch = { ...status, closed, updatedAt: book.at, checked: Date.now() };
+  const pendingTrade = closed && _priceRows.some(row => row.source === 'trade');
+  lastBatch = { ...status, closed, awaitingClose: status.awaitingClose || pendingTrade, updatedAt: book.at, checked: Date.now() };
   notifyQuotes();
 }
 

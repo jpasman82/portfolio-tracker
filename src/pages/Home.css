@@ -113,6 +113,7 @@
   display: flex;
   width: max-content;
   gap: 22px;
+  padding-right: 22px;
   animation: h-ticker-scroll 38s linear infinite;
 }
 
@@ -138,7 +139,8 @@
 }
 
 .h-ticker-up { color: #34D399; }
-.h-ticker-flat { color: #5B8A8A; }
+.h-ticker-flat { color: #A8C8C8; }
+.h-ticker-date { color: #8EB1B1; font-size: 11px; }
 .h-ticker-down { color: #F87171; }
 
 @keyframes h-ticker-scroll {
@@ -433,6 +435,7 @@
   }
 
   .h-ticker-track {
+    padding-right: 24px;
     gap: 24px;
   }
 

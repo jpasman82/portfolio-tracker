@@ -177,9 +177,13 @@ export default function Precios() {
                     <div className="font-mono text-[9px] sm:text-[10px] tracking-[0.12em] uppercase text-[#5B8A8A] truncate">
                       {row.type} · {row.priceUsd == null && row.priceArs != null ? 'ARS' : row.market}
                     </div>
-                    <div className="text-[10px] text-[#8EB1B1]">{row.source === 'close' ? 'Cierre ' : ''}{new Date(row.updatedAt).toLocaleString('es-AR', {
-                      timeZone: 'America/Argentina/Buenos_Aires', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
-                    })}</div>
+                    <div className="text-[10px] text-[#8EB1B1]">
+                      {row.source === 'close' ? 'Cierre ' : row.source === 'trade' ? 'Últ. op. ' : ''}
+                      {new Date(row.updatedAt).toLocaleString('es-AR', {
+                        timeZone: 'America/Argentina/Buenos_Aires', day: '2-digit', month: '2-digit',
+                        ...(!row.source && { hour: '2-digit', minute: '2-digit' }),
+                      })}
+                    </div>
                   </div>
                   <div className="px-2 py-2 text-right font-mono text-[12px] sm:text-[13px] font-bold text-[#A8C8C8] whitespace-nowrap">
                     {row.priceUsd == null && row.priceArs != null

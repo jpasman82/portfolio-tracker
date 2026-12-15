@@ -71,26 +71,69 @@ export function confirmedCloseBook(data, now = Date.now()) {
   return mergeRows([...byDate].map(([at, data]) => marketBook(data, at)), now, true);
 }
 
+// Keep actual executions apart from book bids, carried prices and confirmed
+// closes. "at" is the capture time, never an inferred execution timestamp.
+const art = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Argentina/Buenos_Aires' });
+const trading = day => ['TRADING', 'LIMITED_WITH_TRADING'].includes(classifyBymaDate(day).state);
+export function sessionTrades(data, at) {
+  const day = art.format(at);
+  const batch = {};
+  if (!trading(day) || at < Date.parse(day + 'T10:30:00-03:00')) return marketBook(batch, at);
+  for (const group of groups) {
+    const currency = group === 'bonosUSD' ? 'USD' : group === 'bonosEXT' ? 'EXT' : 'ARS';
+    for (const row of data[group] ?? []) {
+      if (row.Date !== day || !validTicker(row.symbol) || !validPrice(row.trade)
+        || !Number.isSafeInteger(row.trades) || row.trades <= 0 || row.currency !== currency
+        || row.operativeForm !== 'C' || row.market !== 'CT' || row.settlPeriod !== '0002') continue;
+      (batch[group] ??= {})[row.symbol] = { price: row.trade, previousClose: Number(row.previous_close) };
+    }
+  }
+  // As with closes, pair both FX legs within a single provider batch.
+  return marketBook(batch, at);
+}
+
 export function mergeBooks(books, now = Date.now()) {
   const latest = mergeRows(books, now);
   const closes = mergeRows(books.map(book => book?.closes), now, true);
   if (closes.at) latest.closes = closes;
+  const trades = mergeRows(books.map(book => book?.trades), now);
+  if (trades.at) latest.trades = trades;
   return latest;
 }
 
-// For a closed session, prefer the most recent confirmed close per instrument,
-// not the most recent request (which may have been intraday).
-export function selectClosedBook(book) {
-  const closes = book?.closes;
-  if (!closes?.at) return book;
+// Only a verified execution from the latest completed session may take
+// precedence over a prior close. A same-session close always wins.
+export function selectClosedBook(book, now = Date.now()) {
+  const { closes, trades } = book;
+  if (!closes?.at && !trades?.at) return book;
+  const today = art.format(now);
+  let session;
+  try {
+    session = trading(today) && now >= Date.parse(today + 'T17:00:00-03:00')
+      ? today : previousTradingSession(today);
+  } catch { /* Unknown calendar. Keep confirmed references. */ }
+  const cutoff = Date.parse(session + 'T17:00:00-03:00');
+  function select(reference, close, trade) {
+    if (trade && art.format(trade.at) === session && (!close || close.at < cutoff)) {
+      return { ...trade, source: 'trade' };
+    }
+    return close ?? reference;
+  }
   const result = { ...book, groups: {}, at: 0 };
   for (const group of groups) {
-    result.groups[group] = { ...book.groups[group], ...closes.groups[group] };
-    for (const row of Object.values(result.groups[group])) result.at = Math.max(result.at, row.at);
+    const rows = result.groups[group] = { ...book.groups[group], ...closes?.groups[group] };
+    for (const [ticker, trade] of Object.entries(trades?.groups[group] ?? {})) {
+      const row = select(rows[ticker], closes?.groups[group]?.[ticker], trade);
+      if (row) rows[ticker] = row;
+    }
+    for (const row of Object.values(rows)) result.at = Math.max(result.at, row.at);
   }
   for (const key of ['mep', 'cable']) {
-    if (closes[key]) result[key] = closes[key];
-    if (result[key]) result.at = Math.max(result.at, result[key].at);
+    const row = select(book[key], closes?.[key], trades?.[key]);
+    if (row) {
+      result[key] = row;
+      result.at = Math.max(result.at, row.at);
+    }
   }
   return result;
 }
