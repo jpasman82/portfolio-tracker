@@ -20,3 +20,10 @@ it('prioritizes overdue closes and keeps ticker details in the expanded notice',
   expect(render([])).toBe('');
   expect(render([], false, '2027-01-04')).toContain('provisorio');
 });
+
+it('offers the precise pending date for manual completion only in the expanded notice', () => {
+  const history = { alerts: [{ date: '2026-12-04', reason: 'Cierre incompleto', symbols: [] }], today: '2026-12-15' };
+  const onCompleteManually = () => {};
+  expect(renderToStaticMarkup(createElement(ClosingNotice, { history, onCompleteManually }))).toContain('Completar manualmente');
+  expect(renderToStaticMarkup(createElement(ClosingNotice, { history, onCompleteManually, compact: true }))).not.toContain('Completar manualmente');
+});
