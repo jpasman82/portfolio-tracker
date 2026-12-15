@@ -105,6 +105,9 @@ function valuePositions(snapshot) {
     return previous.valuation;
   }
   const status = getQuoteStatus();
+  const priceMap = status.backup
+    ? Object.fromEntries(Object.entries(priceMeta).map(([ticker, row]) => [ticker, row.price]))
+    : null;
   const positions = snapshot.docs.map(document => {
     const data = document.data();
     const savedAt = Date.parse(data.lastUpdated) || 0;
@@ -114,7 +117,6 @@ function valuePositions(snapshot) {
     // Display only: confirmed closes outrank intraday prices; quantities and
     // debts always belong to the broker. Unconfirmed references never replace
     // a newer positive saved price.
-    const priceMap = Object.fromEntries(Object.entries(priceMeta).map(([ticker, row]) => [ticker, row.price]));
     const assets = (data.assets ?? []).map(asset => {
       const ticker = asset.ticker?.trim().toUpperCase();
       const row = getBrokerPriceMeta(ticker, isUSD);

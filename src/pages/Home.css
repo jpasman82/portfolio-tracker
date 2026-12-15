@@ -650,3 +650,98 @@
     grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   }
 }
+
+/* Narrow screens: keep the three actions together and make room for long balances. */
+@media (max-width: 639px) {
+  .h-page { padding: 14px clamp(12px, 4vw, 20px) calc(88px + env(safe-area-inset-bottom)); }
+  .h-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) repeat(3, 44px);
+    align-items: center;
+    gap: 4px 6px;
+    margin-bottom: 12px;
+  }
+  .h-header > div:first-child, .h-actions { display: contents; }
+  .h-header p, .h-summary-main p, .h-page > p {
+    font-size: 10px;
+    letter-spacing: .12em;
+    line-height: 1.4;
+  }
+  .h-header p { grid-column: 1; grid-row: 1; }
+  .h-page-name { grid-column: 1; grid-row: 2; font-size: 25px; line-height: 1.1; margin: 0; }
+  .h-header .h-market-status {
+    grid-column: 2 / -1;
+    grid-row: 1;
+    justify-self: end;
+    min-width: 0;
+    height: 24px;
+    padding: 0 9px;
+    font-size: 10px;
+    letter-spacing: .04em;
+    gap: 6px;
+  }
+  .h-market-dot { width: 6px; height: 6px; }
+  .h-actions > button, .h-actions > a { width: 44px; height: 44px; padding: 0; }
+  .h-actions .app-logout-button span, .h-avatar { display: none; }
+  .h-summary-card, .h-evolution-card { margin-bottom: 12px; border-radius: 15px; }
+  .h-summary-main { padding: 15px 16px 13px; }
+  .h-summary-main p { margin-bottom: 6px; }
+  .h-net-line { gap: 7px; line-height: 1.12; flex-wrap: wrap; }
+  .h-total-amount-prefix { font-size: 15px; line-height: 1; }
+  .h-total-amount {
+    font-size: clamp(18px, calc(98vw / var(--digits)), 39px);
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+    letter-spacing: -.035em;
+  }
+  .h-last-update { margin-top: 7px; font-size: 11px; letter-spacing: .02em; line-height: 1.4; }
+  .h-daily-change { margin-top: 8px; gap: 3px 10px; line-height: 1.35; }
+  .h-daily-label { font-size: 10px; letter-spacing: .04em; color: #8eb1b1; }
+  .h-daily-value { font-size: 12px; }
+  .h-summary-stats { display: block; padding: 0 16px; }
+  .h-totals, .h-market-data {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    padding-block: 12px;
+    align-items: start;
+  }
+  .h-totals > div, .h-market-data > div { margin: 0; min-width: 0; }
+  .h-totals > div > div:first-child, .h-market-data > div > span:first-child {
+    font-size: 10px;
+    letter-spacing: .04em;
+    line-height: 1.3;
+  }
+  .h-totals > div:first-child > div:first-child, .h-market-data > div > span:first-child { color: #8eb1b1; }
+  .h-summary-sub-amount { font-size: clamp(14px, 4.1vw, 18px); line-height: 1.3; overflow-wrap: anywhere; }
+  .h-summary-stats-debt > div:last-child { font-size: 10px; color: #8eb1b1; }
+  .h-market-data {
+    border-top: 1px solid rgba(45,212,191,.1);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    row-gap: 10px;
+  }
+  .h-market-data > div { flex-direction: column; gap: 3px; font-size: 15px; line-height: 1.3; }
+  .h-market-data > .h-risk-row { grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap; align-items: baseline; }
+  .h-risk-country { gap: 6px; font-size: 14px; }
+  .h-risk-change { font-size: 11px; }
+  .h-evolution-card, .h-broker-card { padding: 13px 15px; }
+  .h-evolution-title { font-size: 16px; }
+  .h-sparkline { height: 68px; margin-block: 3px; }
+  .h-evolution-foot { letter-spacing: .02em; }
+  .h-ticker-tape { margin: 0 0 14px; height: 34px; }
+  .h-ticker-label { padding-inline: 8px; letter-spacing: .07em; }
+  .h-ticker-viewport, .h-ticker-up, .h-ticker-down, .h-ticker-flat, .h-ticker-symbol { font-size: 12px; }
+  .h-card-head, .h-card-balance { margin-bottom: 10px; }
+  .h-broker-name { font-size: 16px; }
+  .h-balance { font-size: 23px; overflow-wrap: anywhere; }
+  .h-stat-row { flex-wrap: wrap; gap: 2px 6px; }
+  .h-stat-value { margin-left: auto; font-size: 14px; white-space: normal; overflow-wrap: anywhere; }
+  .h-stat-label { letter-spacing: .06em; }
+}
+@media (max-width: 359px) {
+  .h-page { padding-inline: 10px; }
+  .h-summary-main, .h-summary-stats { padding-inline: 12px; }
+  .h-summary-sub-amount { font-size: 13px; }
+  .h-market-data > div > span:first-child { letter-spacing: 0; }
+  .h-daily-change { gap: 3px 6px; }
+}

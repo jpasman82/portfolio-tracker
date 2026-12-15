@@ -23,10 +23,12 @@ vi.mock('firebase/firestore', () => {
       const docs = [...fakeFirestore.documents.entries()]
         .filter(([path]) => path.startsWith(prefix) && !path.slice(prefix.length).includes('/'))
         .map(([path, data]) => ({ id: path.slice(prefix.length), data: () => data }));
-      return { docs };
+      if (ref.last) docs.sort((a, b) => a.id.localeCompare(b.id));
+      return { docs: ref.last ? docs.slice(-ref.last) : docs };
     },
     orderBy: () => ({}),
-    query: (ref) => ref,
+    limitToLast: last => ({ last }),
+    query: (ref, order, limit) => ({ ...ref, ...limit }),
     serverTimestamp: () => 'SERVER_TIMESTAMP',
     setDoc: async (ref, data) => {
       fakeFirestore.writes.push({ path: ref.path, data });
@@ -35,7 +37,7 @@ vi.mock('firebase/firestore', () => {
   };
 });
 
-import { fetchPortfolioHistoryRecords, fetchPortfolioSnapshots, saveManualPortfolioSnapshot } from './portfolioSnapshots';
+import { fetchPortfolioHistoryRecords, fetchRecentPortfolioHistory, fetchPortfolioSnapshots, saveManualPortfolioSnapshot } from './portfolioSnapshots';
 
 beforeEach(() => {
   fakeFirestore.user = {};
@@ -125,4 +127,23 @@ it('rejects invalid dates and amounts without writing any document', async () =>
   await expect(saveManualPortfolioSnapshot({ date: '2026-12-04', netUsd: Infinity })).rejects.toThrow('USD');
   await expect(saveManualPortfolioSnapshot({ date: '2026-12-04', netUsd: 100, mepRate: -2 })).rejects.toThrow('MEP');
   expect(fakeFirestore.writes).toEqual([]);
+});
+
+it('bounds home reads without truncating Evolution or retaining a stale manual reference', async () => {
+  for (let day = 1; day <= 20; day++) {
+    const date = '2026-11-' + String(day).padStart(2, '0');
+    fakeFirestore.documents.set('portfolioDailySnapshots/' + date, {
+      date, isComplete: day !== 19, totals: { netUsd: day, netArs: day * 1000 },
+    });
+    fakeFirestore.documents.set('portfolioManualBaselines/' + date, { date, totals: { netUsd: 100 } });
+  }
+  const compact = await fetchRecentPortfolioHistory();
+  expect(compact.official).toHaveLength(10);
+  expect(compact.manual).toHaveLength(10);
+  expect(compact.snapshots.at(-2).historyType).toBe('manual-baseline');
+  await saveManualPortfolioSnapshot({ date: '2026-11-19', netUsd: 125 });
+  expect((await fetchRecentPortfolioHistory()).snapshots.at(-2).totals.netUsd).toBe(125);
+  const full = await fetchPortfolioHistoryRecords();
+  expect(full.snapshots).toHaveLength(20);
+  expect(await fetchRecentPortfolioHistory()).toBe(full);
 });

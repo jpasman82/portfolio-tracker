@@ -1,4 +1,4 @@
-import { collection, doc, getDocs, orderBy, query, serverTimestamp, setDoc } from 'firebase/firestore';
+import { collection, doc, getDocs, limitToLast, orderBy, query, serverTimestamp, setDoc } from 'firebase/firestore';
 import { selectHistoryRows } from './portfolioHistoryRows';
 import { createSessionRead } from './sessionRead';
 import { db } from '../firebase/config';
@@ -45,15 +45,24 @@ export async function saveManualPortfolioSnapshot({
 
   await setDoc(doc(db, MANUAL_BASELINE_COLLECTION, date), payload, { merge: true });
   historyRead.invalidate();
+  recentRead.invalidate();
   return payload;
 }
 
 const historyRead = createSessionRead(loadHistory, 60_000);
+// The home sparkline needs nine dates, plus room for the current session.
+// Keep the two sources separate so a partial close still has its manual fallback.
+const recentRead = createSessionRead(() => loadHistory(true), 60_000);
 export const fetchPortfolioHistoryRecords = historyRead.read;
+export function fetchRecentPortfolioHistory() {
+  const full = historyRead.peek();
+  return full ? Promise.resolve(full) : recentRead.read();
+}
 export const fetchPortfolioSnapshots = async options => (await fetchPortfolioHistoryRecords(options)).snapshots;
 
-async function loadHistory() {
-  const ordered = (name) => query(collection(db, name), orderBy('date', 'asc'));
+async function loadHistory(recent = false) {
+  const ordered = (name) => query(collection(db, name), orderBy('date', 'asc'),
+    ...(recent ? [limitToLast(10)] : []));
   const [officialResult, manualResult] = await Promise.allSettled([
     getDocs(ordered(SNAPSHOT_COLLECTION)),
     getDocs(ordered(MANUAL_BASELINE_COLLECTION)),

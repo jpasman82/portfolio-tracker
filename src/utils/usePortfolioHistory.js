@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { collection, documentId, onSnapshot, query, where } from 'firebase/firestore';
 import { db } from '../firebase/config';
-import { fetchPortfolioHistoryRecords } from './portfolioSnapshots';
+import { fetchPortfolioHistoryRecords, fetchRecentPortfolioHistory } from './portfolioSnapshots';
 import { applyLiveOfficialRows, selectHistoryRows } from './portfolioHistoryRows';
 import { closingAlerts, closingWindow } from './closingAlerts';
 
-export function usePortfolioHistory() {
+export function usePortfolioHistory({ recent = false } = {}) {
   const [records, setRecords] = useState({ official: [], manual: [], snapshots: [], manualUnavailable: false });
   const [loading, setLoading] = useState(true);
   const [historyError, setHistoryError] = useState(false);
@@ -14,7 +14,7 @@ export function usePortfolioHistory() {
   const key = windowState.dates.map(entry => entry.date).join(',');
   const reload = useCallback(async () => {
     try {
-      const result = await fetchPortfolioHistoryRecords();
+      const result = await (recent ? fetchRecentPortfolioHistory() : fetchPortfolioHistoryRecords());
       setRecords(result);
       setHistoryError(false);
       return result;
@@ -24,7 +24,7 @@ export function usePortfolioHistory() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [recent]);
 
   useEffect(() => {
     const initial = window.setTimeout(reload, 0);

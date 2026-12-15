@@ -63,13 +63,14 @@ function PortfolioSparkline({ rows }) {
 export default function Home() {
   const [brokerData, setBrokerData] = useState(() => createEmptyBrokerData());
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [updatingPrices, setUpdatingPrices] = useState(false);
   const [latestGlobalUpdate, setLatestGlobalUpdate] = useState('');
   const [mep, setMep] = useState(null);
   const [cable, setCable] = useState(null);
   const [riskCountry, setRiskCountry] = useState(null);
   const [tickerTape, setTickerTape] = useState([]);
-  const history = usePortfolioHistory();
+  const history = usePortfolioHistory({ recent: true });
   const portfolioSnapshots = history.snapshots;
   const [mercadoAbierto, setMercadoAbierto] = useState(() => esMercadoAbierto());
 
@@ -93,6 +94,7 @@ export default function Home() {
       if (broker.lastUpdated) latestTimestamp = Math.max(latestTimestamp, new Date(broker.lastUpdated).getTime());
     });
 
+    setLoadFailed(false);
     setBrokerData(newBrokerData);
     setMep(getMepRate());
     setCable(getCclRate());
@@ -135,6 +137,7 @@ export default function Home() {
       }
       return timestamp;
     } catch (e) {
+      setLoadFailed(true);
       console.error('[fetchBalances]', e);
       return 0;
     } finally {
@@ -181,6 +184,9 @@ export default function Home() {
       const abierto = esMercadoAbierto();
       setMercadoAbierto(abierto);
       if (abierto) {
+        // Share the in-flight request with the regular refresh. The saved
+        // valuation can render while the first BYMA response is in transit.
+        void fetchAllPrices().catch(err => console.warn('[Home] BYMA:', err.message));
         await fetchBalances({ loadFx: false, preview: true });
         if (refreshActivo) await handleUpdatePrices(true);
       } else {
@@ -241,6 +247,7 @@ export default function Home() {
   const totalActivos = brokers.reduce((sum, b) => sum + (b.assetsTotal || 0), 0);
   const totalDeuda   = brokers.reduce((sum, b) => sum + (b.debt || 0), 0);
   const totalNeto    = brokers.reduce((sum, b) => sum + b.balance, 0);
+  const netLabel = totalNeto.toLocaleString('en-US', { maximumFractionDigits: 0 });
   const todayKey = fechaMercadoKey(new Date());
   const previousSnapshot = [...portfolioSnapshots]
     .reverse()
@@ -279,6 +286,13 @@ export default function Home() {
   const riskCountryDirection =
     riskCountry?.change > 0 ? 'up' : riskCountry?.change < 0 ? 'down' : 'flat';
 
+  if (loadFailed && !latestGlobalUpdate) return (
+    <div className="h-page flex flex-col items-center justify-center gap-3">
+      <p>No se pudo cargar la cartera.</p>
+      <button className="p-3 text-teal-400" onClick={() => fetchBalances()}>Reintentar</button>
+    </div>
+  );
+
   if (loading) return (
     <div className="flex justify-center items-center min-h-screen bg-[#080F12]">
       <div className="flex flex-col items-center gap-4">
@@ -301,12 +315,13 @@ export default function Home() {
           </p>
           <h2 className="h-page-name text-3xl font-black tracking-tight text-[#F0FAFA] mt-0.5">Marcos</h2>
         </div>
-        <div className="flex flex-wrap justify-end gap-2">
+        <div className="h-actions flex flex-wrap justify-end gap-2">
           <div className={`h-market-status ${mercadoAbierto ? 'is-live' : 'is-closed'}`}>
             <span className="h-market-dot" />
             <span>{mercadoAbierto ? 'En vivo' : 'Mercado cerrado'}</span>
           </div>
           <button
+            aria-label="Actualizar precios"
             onClick={() => handleUpdatePrices(false)}
             disabled={updatingPrices}
             className="w-10 h-10 rounded-xl bg-[#122329] border border-teal-400/15 hover:border-teal-400/30 flex items-center justify-center text-teal-400 transition-colors disabled:opacity-50"
@@ -326,7 +341,7 @@ export default function Home() {
             </svg>
           </Link>
           <LogoutButton />
-          <div className="w-10 h-10 rounded-xl bg-teal-400 flex items-center justify-center text-[#080F12] font-black text-sm">M</div>
+          <div className="h-avatar w-10 h-10 rounded-xl bg-teal-400 flex items-center justify-center text-[#080F12] font-black text-sm">M</div>
         </div>
       </div>
 
@@ -339,10 +354,11 @@ export default function Home() {
             <span className="w-1.5 h-1.5 rounded-full bg-teal-400 shadow-[0_0_8px_#2DD4BF]" />
             Balance Neto Consolidado
           </p>
-          <div className="flex items-baseline gap-2">
+          <div className="h-net-line flex items-baseline gap-2">
             <span className="h-total-amount-prefix text-lg text-[#A8C8C8] font-mono">US$</span>
-            <span className="h-total-amount font-black tracking-tight text-[#F0FAFA]">
-              {totalNeto.toLocaleString('en-US', { maximumFractionDigits: 0 })}
+            <span className="h-total-amount font-black tracking-tight text-[#F0FAFA]"
+              style={{ '--digits': Math.max(10, netLabel.length) }}>
+              {netLabel}
             </span>
           </div>
           <div className="h-last-update font-mono text-[12px] tracking-[0.12em] uppercase text-[#A8C8C8] mt-2">
@@ -359,7 +375,7 @@ export default function Home() {
         </div>
 
         <div className="h-summary-stats border-t border-teal-400/10 px-5 py-4 grid grid-cols-2 gap-5">
-          <div className="space-y-4">
+          <div className="h-totals sm:space-y-4">
             <div>
               <div className="font-mono text-[11px] tracking-[0.22em] uppercase text-[#5B8A8A] mb-1">Total Activos</div>
               <div className="h-summary-sub-amount font-bold text-[#F0FAFA]">
@@ -378,7 +394,7 @@ export default function Home() {
             </div>
           </div>
 
-          <div className="space-y-2.5">
+          <div className="h-market-data sm:space-y-2.5">
             <div className="flex items-baseline justify-between gap-2">
               <span className="font-mono text-[11px] tracking-[0.16em] uppercase text-[#5B8A8A]">Dólar MEP</span>
               <span className={`font-bold whitespace-nowrap ${mep > 0 ? 'text-[#F0FAFA]' : 'text-[#5B8A8A]'}`}>{formatFxRate(mep)}</span>
@@ -394,7 +410,7 @@ export default function Home() {
               </span>
             </div>
             {riskCountry?.value !== null && riskCountry?.value !== undefined && (
-              <div className="flex items-baseline justify-between gap-2">
+              <div className="h-risk-row flex items-baseline justify-between gap-2">
                 <span className="font-mono text-[11px] tracking-[0.16em] uppercase text-[#5B8A8A]">Riesgo País</span>
                 <span className="h-risk-country justify-end text-right">
                   <span className="font-bold text-[#F0FAFA] whitespace-nowrap">
@@ -480,6 +496,7 @@ export default function Home() {
                 <div className="h-card-head">
                   <div className="h-card-logo-wrap rounded-xl flex items-center justify-center shrink-0">
                     <img
+                      loading="lazy" decoding="async"
                       src={b.logo}
                       alt={`${b.name} logo`}
                       className="h-broker-logo"

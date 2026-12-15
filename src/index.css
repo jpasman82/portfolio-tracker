@@ -1,4 +1,10 @@
-@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&display=swap');
+@font-face {
+  font-family: 'Space Grotesk';
+  font-style: normal;
+  font-weight: 300 700;
+  font-display: swap;
+  src: url('@fontsource-variable/space-grotesk/files/space-grotesk-latin-wght-normal.woff2') format('woff2');
+}
 
 @tailwind base;
 @tailwind components;
@@ -7,6 +13,8 @@
 :root {
   font-family: 'Space Grotesk', system-ui, sans-serif;
   font-size: 17px;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
   line-height: 1.5;
   font-weight: 400;
   font-synthesis: none;
@@ -64,4 +72,10 @@ a {
 * {
   scrollbar-width: thin;
   scrollbar-color: #1e3040 transparent;
+}
+
+@media (max-width: 600px) {
+  :root { font-size: 100%; }
+  body { min-width: 0; }
+  #root { min-width: 0; }
 }

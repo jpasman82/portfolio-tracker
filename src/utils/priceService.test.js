@@ -314,3 +314,23 @@ it('retries when the closing quote is not yet published and replaces the prior c
   await settlePrices();
   expect(getPriceMeta().AMD).toMatchObject({ price:5100, source:'close', at:Date.parse('2026-12-11T17:00:00-03:00') });
 });
+
+it('counts network latency towards the interval without concurrent BYMA requests', async () => {
+  const provider = mocks.bymaGet.getMockImplementation();
+  const starts = [];
+  let active = 0;
+  let peak = 0;
+  mocks.bymaGet.mockImplementation(async endpoint => {
+    starts.push(Date.now());
+    peak = Math.max(peak, ++active);
+    await new Promise(resolve => setTimeout(resolve, 600));
+    active--;
+    return provider(endpoint);
+  });
+  const start = Date.now();
+  await settlePrices();
+  expect(starts).toHaveLength(8);
+  expect(peak).toBe(1);
+  expect(starts.slice(1).every((t,i) => t - starts[i] >= 1000)).toBe(true);
+  expect(Date.now() - start).toBe(7600);
+});
