@@ -334,3 +334,42 @@ it('counts network latency towards the interval without concurrent BYMA requests
   expect(starts.slice(1).every((t,i) => t - starts[i] >= 1000)).toBe(true);
   expect(Date.now() - start).toBe(7600);
 });
+
+it('keeps today’s last execution after 17, compares using same-day MEP and yields to the published close', async () => {
+  const date = '2026-12-15';
+  const provider = mocks.bymaGet.getMockImplementation();
+  const { needsClosingRefresh } = await import('./priceService');
+  const session = { Date:date, trades:4, currency:'ARS', operativeForm:'C', market:'CT', settlPeriod:'0002' };
+  let trade = 5900;
+  let closing = 0;
+  mocks.bymaGet.mockImplementation(async endpoint => {
+    if (endpoint.includes('group=CEDEARS')) return { result: [
+      { ...session, symbol:'AMD', trade, previous_close:4500, closing_price:closing },
+      { ...session, symbol:'NVDA', trade:8100, trades:0, previous_close:7300, best_purchase_price:8300 },
+      { ...session, symbol:'IBIT', trade:1234, previous_close:0 },
+    ] };
+    if (endpoint.includes('group=ACCIONES')) return { result: [] };
+    const response = await provider(endpoint);
+    return { result:response.result.map(r => ({ ...r, Date:date, closing_price:r.trade })) };
+  });
+  vi.setSystemTime(new Date(date + 'T16:59:00-03:00'));
+  await settlePrices();
+  expect(getPriceMeta().AMD.price).toBe(5900);
+  trade = 6000;
+  vi.setSystemTime(new Date(date + 'T17:00:00-03:00'));
+  await settlePrices();
+  expect(getPriceMeta().AMD).toMatchObject({ price:6000, source:'trade', priceUsd:4, previousCloseUsd:3, variationCurrency:'USD' });
+  expect(getPriceMeta().NVDA).toMatchObject({ price:7300, source:'close' });
+  expect(getPriceMeta().IBIT).toMatchObject({ price:1234, source:'trade' });
+  expect(getQuoteStatus()).toMatchObject({ backup:true, closed:true, mepClose:true });
+  expect(needsClosingRefresh()).toBe(false);
+  vi.advanceTimersByTime(5 * 60_000);
+  expect(needsClosingRefresh()).toBe(true);
+  trade = 0;
+  await settlePrices();
+  expect(getPriceMeta().AMD).toMatchObject({ price:6000, source:'trade' });
+  vi.advanceTimersByTime(5 * 60_000);
+  closing = 5850;
+  await settlePrices();
+  expect(getPriceMeta().AMD).toMatchObject({ price:5850, source:'close', priceUsd:3.9 });
+});

@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { withMarketCache } from './market-cache.js';
-import { mergeBooks, marketBook } from '../../shared/marketBook.js';
+import { mergeBooks, marketBook, selectClosedBook, sessionTrades } from '../../shared/marketBook.js';
 
 it('keeps dated quotes across partial batches without creating a cross-date MEP', () => {
   const now = Date.now();
@@ -43,4 +43,27 @@ it('keeps closing prices separate from newer trades in the shared cache and pair
   expect(book.groups.cedears.AMD.price).toBe(6000);
   expect(book.closes.groups.cedears.AMD).toMatchObject({price:4500, at:Date.parse('2026-12-11T17:00:00-03:00')});
   expect(book.closes.mep).toBeUndefined();
+});
+
+it('retains Friday executions across the weekend and rejects invalid sessions, counters and mismatched instruments', async () => {
+  const date = '2026-12-11';
+  const base = { symbol:'AMD', Date:date, market:'CT', operativeForm:'C', settlPeriod:'0002', currency:'ARS',
+    trade:6000, trades:25, previous_close:4500, closing_price:0 };
+  const at = Date.parse(date + 'T16:40:00-03:00');
+  const cache = withMarketCache({ fetchGroup: async group => ({ result:group === 'cedears' ? [base] : [] }) });
+  const store = { get:async () => null, commit:vi.fn() };
+  await cache.save(store, date, at, true);
+  const book = JSON.parse(store.commit.mock.calls[0][0][0].data.payload);
+  const select = time => selectClosedBook(mergeBooks([book], Date.parse(time)), Date.parse(time)).groups.cedears.AMD;
+  for (const time of ['2026-12-11T17:00:00-03:00', '2026-12-12T12:00:00-03:00', '2026-12-14T10:00:00-03:00']) {
+    expect(select(time)).toMatchObject({source:'trade', price:6000, at});
+  }
+  expect(select('2026-12-14T18:00:00-03:00').source).toBe('close');
+  const invalid = [{ trades:0 }, { trades:undefined }, { trade:0 }, { Date:'2026-12-10' },
+    { market:'OTHER' }, { currency:'USD' }, { settlPeriod:'0001' }, { operativeForm:'X' }];
+  expect(sessionTrades({ cedears:invalid.map(item => ({ ...base, ...item })) }, at).groups).toEqual({});
+  const ars = { ...base, symbol:'AL30', trade:90000 };
+  const usd = { ...base, symbol:'AL30D', currency:'USD', trade:60 };
+  expect(sessionTrades({ bonosARS:[ars], bonosUSD:[usd] }, at).mep.price).toBe(1500);
+  expect(sessionTrades({ bonosARS:[ars], bonosUSD:[{...usd, Date:'2026-12-10'}] }, at).mep).toBeUndefined();
 });

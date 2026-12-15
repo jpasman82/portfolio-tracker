@@ -1,4 +1,4 @@
-import { groups, bookPath, confirmedCloseBook, marketBook, mergeBooks, validPrice, validTicker } from '../../shared/marketBook.js';
+import { groups, bookPath, confirmedCloseBook, marketBook, mergeBooks, sessionTrades, validPrice, validTicker } from '../../shared/marketBook.js';
 import { GROUPS } from './model.js';
 
 // Independent of the official valuation. Reuse requests already made by the close.
@@ -26,6 +26,7 @@ export function withMarketCache(client) {
       }
     }));
     const next = marketBook(data, at);
+    next.trades = sessionTrades(raw, at);
     next.closes = confirmedCloseBook(raw, at);
     if (!Object.keys(next.groups).length) throw new Error('NO_MARKET_QUOTES');
     const current = await store.get(bookPath);
