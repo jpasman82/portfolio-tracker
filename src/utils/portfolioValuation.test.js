@@ -3,13 +3,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ getDocs:vi.fn(), runTransaction:vi.fn(), fetchPrices:vi.fn(), livePrice:vi.fn(), data:[], updates:[], mep:2000 }));
 vi.mock('firebase/firestore',()=>({collection:vi.fn(()=> 'brokerPositions'),getDocs:mocks.getDocs,runTransaction:mocks.runTransaction}));
 vi.mock('../firebase/config',()=>({db:{},auth:{get currentUser() { return mocks.user; }}}));
-vi.mock('./priceService',()=>({fetchAllPrices:mocks.fetchPrices,getQuoteStatus:()=>({failed:mocks.failed,updatedAt:mocks.updatedAt}),getBrokerLivePrice:mocks.livePrice,getCclRate:()=>2100,getMepRate:()=>mocks.mep,getPriceMeta:()=>mocks.meta,isBondTicker:()=>false}));
+vi.mock('./priceService',()=>({fetchAllPrices:mocks.fetchPrices,getQuoteStatus:()=>({failed:mocks.failed,updatedAt:mocks.updatedAt,...mocks.status}),getBrokerLivePrice:mocks.livePrice,getCclRate:()=>2100,getMepRate:()=>mocks.mep,getPriceMeta:()=>mocks.meta,getBrokerPriceMeta:ticker=>mocks.meta[ticker],isBondTicker:()=>false}));
 import { fetchPortfolioValuation, refreshBrokerPrices } from './portfolioValuation.js';
 const document = row => ({id:row.id,ref:{id:row.id},data:()=>row.data,exists:()=>true});
 beforeEach(()=>{
  vi.clearAllMocks();
  mocks.user = {};
  mocks.meta = {};
+ mocks.status = {};
  mocks.data=[{id:'balanz',data:{usdRate:1000,debt:4,assets:[{ticker:'NU',quantity:10,price:5000,note:'manual'}],lastUpdated:'old'}},{id:'jpm',data:{usdRate:1,debt:3,assets:[{ticker:'BIOX',quantity:20,price:0.48}]}}];
  mocks.mep=2000;
  mocks.failed=false;
@@ -173,4 +174,18 @@ it('retries after failure and expires positions after 30 seconds', async () => {
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('shows confirmed close instead of a newer intraday saved price or zero, without writing positions', async () => {
+  const closeAt = Date.parse('2026-12-14T17:00:00-03:00');
+  mocks.status = { backup: true, closed: true, mepAt: closeAt, mepClose: true };
+  mocks.data[0].data.lastUpdated = '2026-12-15T13:00:00-03:00';
+  mocks.data[0].data.assets[0].price = 0;
+  mocks.meta = { NU: { at: closeAt, source: 'close', price: 6000 } };
+  const result = await fetchPortfolioValuation({ refreshPrices: false, onStoredValuation: () => {} });
+  expect(result.brokers[0].assets[0].unitPrice).toBe(6000);
+  expect(result.brokers[0].rate).toBe(2000);
+  expect(result.totals.netUsd).toBeCloseTo(32.6, 8);
+  expect(mocks.runTransaction).not.toHaveBeenCalled();
+  expect(mocks.data[0].data.assets[0].price).toBe(0);
 });

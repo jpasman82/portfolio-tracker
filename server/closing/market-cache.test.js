@@ -23,9 +23,24 @@ it('shares upstream requests and rejects wrong dates and currencies', async () =
   const cache = withMarketCache({ fetchGroup });
   await cache.fetchGroup('cedears');
   const store = { get: async () => null, commit: vi.fn() };
-  await cache.save(store, date, Date.parse(date), false);
+  await cache.save(store, date, Date.parse(date + 'T19:00:00-03:00'), false);
   expect(fetchGroup).toHaveBeenCalledTimes(5);
   const book = JSON.parse(store.commit.mock.calls[0][0][0].data.payload);
   expect(Object.keys(book.groups.cedears)).toEqual(['IBIT']);
   expect(book.groups.cedears.IBIT.price).toBe(3000);
+  expect(book.closes.groups.cedears.IBIT).toMatchObject({price:3000, source:'close', at:Date.parse(date + 'T17:00:00-03:00')});
+});
+
+it('keeps closing prices separate from newer trades in the shared cache and pairs FX by session', async () => {
+  const date = '2026-12-14';
+  const row = { symbol: 'AMD', currency: 'ARS', operativeForm: 'C', market: 'CT', settlPeriod: '0002',
+    Date: date, previous_close: 4500, closing_price: 0, trade: 6000 };
+  const fetchGroup = vi.fn(async key => ({ result: key === 'cedears' ? [row] : [] }));
+  const cache = withMarketCache({ fetchGroup });
+  const store = { get: async () => null, commit: vi.fn() };
+  await cache.save(store, date, Date.parse(date + 'T12:00:00-03:00'), true);
+  const book = JSON.parse(store.commit.mock.calls[0][0][0].data.payload);
+  expect(book.groups.cedears.AMD.price).toBe(6000);
+  expect(book.closes.groups.cedears.AMD).toMatchObject({price:4500, at:Date.parse('2026-12-11T17:00:00-03:00')});
+  expect(book.closes.mep).toBeUndefined();
 });

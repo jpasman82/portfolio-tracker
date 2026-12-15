@@ -1,8 +1,8 @@
 // src/utils/priceService.js
 
-import { marketBook, mergeBooks, validPrice } from '../../shared/marketBook.js';
+import { confirmedCloseBook, marketBook, mergeBooks, selectClosedBook, validPrice } from '../../shared/marketBook.js';
 import { bymaGet } from './bymaService';
-import { esMercadoAbierto, esDespuesDelCierre, fechaMercadoKey } from './marketHours';
+import { esMercadoAbierto, esDiaHabil, esDespuesDelCierre, fechaMercadoKey } from './marketHours';
 
 // ─── Cache de módulo ──────────────────────────────────────────────────────────
 let _precios = {};
@@ -15,6 +15,7 @@ let pricesInFlight = null;
 let requestSession = null;
 let lastBatch = null;
 let savedBook;
+let latestBook;
 let sessionId = 0;
 let backupPending;
 const storageKey = 'byma-market-v1';
@@ -23,12 +24,12 @@ const argentinaClock = new Intl.DateTimeFormat('en-GB', {
 });
 export function bymaAvailable(date) {
   const clock = argentinaClock.format(date);
-  return clock >= '09:40' && clock < '21:00';
+  return esDiaHabil(date) && clock >= '09:40' && clock < '21:00';
 }
 
 export function clearQuoteSession() {
   sessionId++;
-  savedBook = lastBatch = pricesInFlight = backupPending = requestSession = null;
+  savedBook = latestBook = lastBatch = pricesInFlight = backupPending = requestSession = null;
   lastFailure = false;
   _precios = {};
   _priceMeta = {};
@@ -44,12 +45,12 @@ export function prepareQuotes() {
   const id = sessionId;
   try {
     const local = mergeBooks([JSON.parse(localStorage.getItem(storageKey))]);
-    if (local.at && !lastBatch) publish(local, { backup: true });
+    if ((local.at || local.closes?.at) && !lastBatch) publish(local, { backup: true });
   } catch { /* Storage can be unavailable. */ }
   backupPending = import('./quoteBackup').then(module => module.readQuoteBackup()).then(book => {
     if (id !== sessionId || (lastBatch && !lastBatch.backup && bymaAvailable(new Date()))) return;
-    const merged = mergeBooks([book, savedBook]);
-    if (merged.at) publish(merged, { backup: true });
+    const merged = mergeBooks([book, latestBook]);
+    if (merged.at || merged.closes?.at) publish(merged, { backup: true });
   }).catch(() => {}).finally(() => {
     if (id === sessionId) backupPending = null;
   });
@@ -75,11 +76,20 @@ function marketSession(date) {
   return [fechaMercadoKey(date), phase].join('/');
 }
 
+export function needsClosingRefresh(date = new Date()) {
+  if (!esDespuesDelCierre(date) || !bymaAvailable(date)) return false;
+  if (pricesInFlight) return false;
+  if (lastBatch?.session !== marketSession(date)) return true;
+  return Boolean((lastBatch.awaitingClose || lastBatch.partial || lastFailure) && date.getTime() - lastBatch.checked >= 5 * MINUTE);
+}
+
 export function getQuoteStatus() {
   return {
     updatedAt: lastBatch?.updatedAt ?? null,
     failed: lastFailure,
-    backup: Boolean(lastBatch && (lastBatch.backup || lastFailure || !bymaAvailable(new Date()))),
+    backup: Boolean(lastBatch && (lastBatch.backup || lastBatch.closed || lastFailure || !esMercadoAbierto(new Date()))),
+    closed: !esMercadoAbierto(new Date()),
+    mepClose: savedBook?.mep?.source === 'close',
     mepAt: savedBook?.mep?.at,
     partial: lastBatch?.partial ?? false,
   };
@@ -87,15 +97,22 @@ export function getQuoteStatus() {
 
 export function getPreviousQuotes() {
   if (!lastBatch) return null;
-  return { backup: lastBatch.backup || lastFailure || !bymaAvailable(new Date()), prices: _precios, rows: _priceRows, mep: _mep, cable: _cable, updatedAt: lastBatch.updatedAt };
+  return { backup: lastBatch.backup || lastBatch.closed || lastFailure || !esMercadoAbierto(new Date()), prices: _precios, rows: _priceRows, mep: _mep, cable: _cable, updatedAt: lastBatch.updatedAt };
 }
 
 export function quoteNotice() {
-  if (!lastFailure && !lastBatch?.partial && !pricesInFlight && !lastBatch?.backup && bymaAvailable(new Date())) return '';
+  if (!esMercadoAbierto(new Date()) && savedBook?.closes?.at) {
+    const closeDate = new Date(savedBook.closes.at).toLocaleDateString('es-AR', {
+      timeZone: 'America/Argentina/Buenos_Aires', day: '2-digit', month: '2-digit',
+    });
+    const references = Object.values(savedBook.groups).some(group => Object.values(group).some(row => row.source !== 'close' || row.at < savedBook.closes.at));
+    return `Mercado cerrado · Último cierre disponible (${closeDate})${references ? ' · Algunas especies conservan referencias anteriores' : ''}`;
+  }
+  if (!lastFailure && !lastBatch?.partial && !pricesInFlight && !lastBatch?.backup && esMercadoAbierto(new Date())) return '';
   const time = lastBatch && new Date(lastBatch.updatedAt).toLocaleString('es-AR', {
     timeZone: 'America/Argentina/Buenos_Aires', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
   });
-  if (!bymaAvailable(new Date()) && (time || lastFailure)) return time
+  if (!esMercadoAbierto(new Date()) && (time || lastFailure)) return time
     ? `BYMA fuera de horario · Referencias guardadas hasta el ${time} (AR)`
     : 'BYMA fuera de horario · Sin cotizaciones guardadas.';
   if (lastBatch?.backup && time && !lastFailure) return `Referencias guardadas hasta el ${time} (AR)`;
@@ -184,6 +201,7 @@ function toPriceRows(meta = {}, type, market = 'USD') {
     .map(([ticker, item]) => ({
       ticker,
       updatedAt: item.at,
+      source: item.source,
       type,
       market,
       priceUsd: item.priceUsd === undefined ? item.price : item.priceUsd,
@@ -210,7 +228,7 @@ async function fetchMap(endpoint, marketOpen) {
       return request();
     });
     const items = data?.result ?? [];
-    return { meta: toMetaMap(items, marketOpen) };
+    return { meta: toMetaMap(items, marketOpen), items };
   } catch (err) {
     console.error(`[priceService] Error en ${endpoint}:`, err.message);
     return { meta: {}, failed: true };
@@ -220,6 +238,7 @@ async function fetchMap(endpoint, marketOpen) {
 function mergeQuoteData(primary, fallback) {
   return {
     meta: { ...fallback.meta, ...primary.meta },
+    items: [...(fallback.items ?? []), ...(primary.items ?? [])],
   };
 }
 
@@ -228,6 +247,7 @@ function mergeQuoteData(primary, fallback) {
 export function fetchAllPrices({ force = false } = {}) {
   const now = new Date();
   const session = marketSession(now);
+  if (!esMercadoAbierto(now) && latestBook && !lastBatch?.closed) publish(latestBook, { backup: true });
   const backup = prepareQuotes();
   if (!bymaAvailable(now)) {
     return backup.then(() => {
@@ -244,9 +264,9 @@ export function fetchAllPrices({ force = false } = {}) {
   if (!force && (!lastBatch || lastBatch.backup) && lastFailure && requestSession === session
       && now.getTime() < retryAfterFailure) return Promise.resolve(_precios);
   if (!force && !lastFailure && lastBatch?.session === session) {
-    const age = now.getTime() - lastBatch.updatedAt;
+    const age = now.getTime() - lastBatch.checked;
     const closed = !esMercadoAbierto(now) && !lastBatch.partial;
-    if (age >= 0 && (closed || age < MINUTE)) return Promise.resolve(_precios);
+    if (age >= 0 && (closed && !lastBatch.awaitingClose || age < (closed ? 5 * MINUTE : MINUTE))) return Promise.resolve(_precios);
   }
 
   requestSession = session;
@@ -276,9 +296,12 @@ async function loadPrices(started, session, backup, id) {
   const at = Date.now();
   const batch = marketBook({ acciones: accionesData.meta, cedears: cedearsData.meta,
     bonosARS: bonosARSData.meta, bonosUSD: bonosUSDData.meta, bonosEXT: bonosEXTData.meta }, at);
+  batch.closes = confirmedCloseBook({ acciones: accionesData.items, cedears: cedearsData.items,
+    bonosARS: bonosARSData.items, bonosUSD: bonosUSDData.items, bonosEXT: bonosEXTData.items }, started.getTime());
   if (!Object.keys(batch.groups).length) {
     await backup;
     if (sessionId !== id) return {};
+    if (!marketOpen && latestBook && !lastBatch?.closed) publish(latestBook, { backup: true });
     lastFailure = true;
     retryAfterFailure = Date.now() + 30_000;
     return _precios;
@@ -307,6 +330,7 @@ async function loadPrices(started, session, backup, id) {
     }
   }
 
+  if (!marketOpen) await backup;
   if (sessionId !== id) return {};
   if (!batch.mep && validPrice(Number(mep))) batch.mep = { price: Number(mep), at };
   if (!batch.cable && validPrice(Number(cable))) batch.cable = { price: Number(cable), at };
@@ -315,13 +339,21 @@ async function loadPrices(started, session, backup, id) {
     const publicBook = mergeBooks([JSON.parse(localStorage.getItem(storageKey)), batch]);
     localStorage.setItem(storageKey, JSON.stringify(publicBook));
   } catch { /* Optional browser storage. */ }
-  const merged = mergeBooks([savedBook, batch]);
+  const merged = mergeBooks([latestBook, batch]);
   const retained = Object.values(merged.groups).some(group => Object.values(group).some(row => row.at < at));
-  publish(merged, { session, partial: retained || Object.values(quotes).some(group => group.failed) || !batch.mep || !batch.cable });
+  const datedRows = Object.values(quotes).flatMap(group => group.items ?? []).filter(row => row.Date);
+  const currentDate = fechaMercadoKey(started);
+  const awaitingClose = esDespuesDelCierre(started) && datedRows.length > 0 &&
+    (batch.closes.at < Date.parse(currentDate + 'T17:00:00-03:00') ||
+      datedRows.some(row => row.Date === currentDate && positivePrice(row.trade) && !positivePrice(row.closing_price)));
+  publish(merged, { session, awaitingClose, partial: retained || Object.values(quotes).some(group => group.failed) || !batch.mep || !batch.cable });
   return _precios;
 }
 
 function publish(book, status) {
+  latestBook = book;
+  const closed = !esMercadoAbierto(new Date());
+  if (closed) book = selectClosedBook(book);
   savedBook = book;
   const { acciones, cedears, bonosARS, bonosUSD, bonosEXT } = book.groups;
   _mep = book.mep?.price ?? null;
@@ -334,7 +366,7 @@ function publish(book, status) {
   _priceRows = rows.flatMap(args => toPriceRows(...args));
   _usdBondSymbols = new Set([...Object.keys(bonosUSD), ...Object.keys(bonosEXT)]);
   lastFailure = false;
-  lastBatch = { ...status, updatedAt: book.at, checked: Date.now() };
+  lastBatch = { ...status, closed, updatedAt: book.at, checked: Date.now() };
   notifyQuotes();
 }
 
@@ -342,6 +374,10 @@ export function getMepRate()  { return _mep;   }
 export function getCclRate()  { return _cable;  }
 export function getPriceMeta() { return _priceMeta; }
 export function getPriceRows() { return _priceRows; }
+export function getBrokerPriceMeta(ticker, isUSD = false) {
+  const alias = isUSD && USD_TICKER_ALIASES[ticker];
+  return (alias && _priceMeta[alias]) || _priceMeta[ticker];
+}
 
 export function getBrokerLivePrice(ticker, priceMap, { isUSD = false, mepRate = null } = {}) {
   const t = ticker?.toUpperCase().trim();

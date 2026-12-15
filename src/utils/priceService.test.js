@@ -238,3 +238,79 @@ it('restores saved CEDEAR and MEP after reopening outside BYMA hours and refresh
     vi.unstubAllGlobals();
   }
 });
+
+it('uses a dated confirmed close outside market hours, even if newer intraday prices exist', async () => {
+  const provider = mocks.bymaGet.getMockImplementation();
+  const store = new Map();
+  vi.stubGlobal('localStorage', { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) });
+  let after = false;
+  let date = '2026-12-11';
+  mocks.bymaGet.mockImplementation(async endpoint => {
+    if (endpoint.includes('group=CEDEARS')) return { result: [
+      { symbol: 'AMD', Date: date, trade: after ? 0 : 6000, closing_price: after ? 5100 : 0, previous_close: 4500 },
+      { symbol: 'NVDA', Date: date, trade: after ? 0 : 8000, closing_price: 0, previous_close: 7000 },
+    ] };
+    const response = await provider(endpoint);
+    return { result: response.result.map(row => ({ ...row, Date: date, closing_price: after ? row.trade : 0 })) };
+  });
+  try {
+    await settlePrices();
+    expect(getPriceMeta().AMD.price).toBe(6000);
+    after = true;
+    vi.setSystemTime(new Date('2026-12-11T17:05:00-03:00'));
+    await settlePrices();
+    expect(getPriceMeta().AMD).toMatchObject({price: 5100, source: 'close', at: Date.parse('2026-12-11T17:00:00-03:00')});
+    expect(getPriceMeta().NVDA).toMatchObject({price: 7000, source: 'close', at: Date.parse('2026-12-10T17:00:00-03:00')});
+    expect(getQuoteStatus()).toMatchObject({closed:true, backup:true, mepClose:true});
+    expect(strategyLivePrices([{ ticker: 'AMD', currency: 'USD' }], await fetchStrategyMarketPrices())).toEqual({'AMD:USD':'3.4'});
+    const { clearQuoteSession, quoteNotice } = await import('./priceService');
+    clearQuoteSession();
+    vi.setSystemTime(new Date('2026-12-12T12:00:00-03:00'));
+    vi.stubGlobal('window', {});
+    await settlePrices();
+    expect(getPriceMeta().AMD.price).toBe(5100);
+    expect(quoteNotice()).toContain('Último cierre disponible (11/12)');
+    expect(mocks.bymaGet).toHaveBeenCalledTimes(16);
+    date = '2026-12-14';
+    after = false;
+    vi.setSystemTime(new Date('2026-12-14T12:00:00-03:00'));
+    await settlePrices();
+    expect(getPriceMeta().AMD.price).toBe(6000);
+    expect(getQuoteStatus()).toMatchObject({closed:false, backup:false});
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it('uses previous session close after a holiday even if BYMA is technically available', async () => {
+  vi.setSystemTime(new Date('2026-12-07T12:00:00-03:00'));
+  const provider = mocks.bymaGet.getMockImplementation();
+  mocks.bymaGet.mockImplementation(async endpoint => {
+    if (endpoint.includes('group=CEDEARS')) return { result: [{symbol:'AMD', Date:'2026-12-07', trade:6000, previous_close:4500}] };
+    return provider(endpoint);
+  });
+  await settlePrices();
+  vi.setSystemTime(new Date('2026-12-08T12:00:00-03:00'));
+  expect(await fetchAllPrices()).toMatchObject({AMD:4500});
+  expect(getPriceMeta().AMD.at).toBe(Date.parse('2026-12-04T17:00:00-03:00'));
+  expect(mocks.bymaGet).toHaveBeenCalledTimes(8);
+});
+
+it('retries when the closing quote is not yet published and replaces the prior close once it arrives', async () => {
+  const provider = mocks.bymaGet.getMockImplementation();
+  let ready = false;
+  mocks.bymaGet.mockImplementation(async endpoint => {
+    if (endpoint.includes('group=CEDEARS')) return { result: [
+      {symbol:'AMD', Date:'2026-12-11', trade:0, closing_price:ready ? 5100 : 0, previous_close:4500}
+    ] };
+    return provider(endpoint);
+  });
+  vi.setSystemTime(new Date('2026-12-11T17:00:00-03:00'));
+  await settlePrices();
+  expect(getPriceMeta().AMD.price).toBe(4500);
+  const { needsClosingRefresh } = await import('./priceService');
+  expect(needsClosingRefresh()).toBe(false);
+  vi.advanceTimersByTime(5*60_000);
+  expect(needsClosingRefresh()).toBe(true);
+  ready = true;
+  await settlePrices();
+  expect(getPriceMeta().AMD).toMatchObject({ price:5100, source:'close', at:Date.parse('2026-12-11T17:00:00-03:00') });
+});

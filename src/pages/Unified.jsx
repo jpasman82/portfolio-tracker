@@ -3,6 +3,7 @@ import { useState, useEffect, useRef } from 'react';
 import LogoutButton from '../components/LogoutButton';
 import { fetchPortfolioValuation, parsePortfolioNumber } from '../utils/portfolioValuation';
 import { esMercadoAbierto } from '../utils/marketHours';
+import { needsClosingRefresh } from '../utils/priceService';
 import { getBrokerName } from '../utils/brokers';
 import './Unified.css';
 
@@ -62,7 +63,7 @@ export default function Unified() {
     try {
       const valuation = await fetchPortfolioValuation({
         refreshPrices: esMercadoAbierto(),
-        onStoredValuation: showLoading ? (stored) => {
+        onStoredValuation: showLoading || !esMercadoAbierto() ? (stored) => {
           displayValuation(stored);
           displayedStoredData = true;
           setLoading(false);
@@ -93,7 +94,7 @@ export default function Unified() {
     const refreshId = window.setInterval(() => {
       const abierto = esMercadoAbierto();
       setMercadoAbierto(abierto);
-      if (abierto) fetchAndGroup();
+      if (abierto || needsClosingRefresh()) fetchAndGroup();
     }, REFRESH_MS);
     const statusId = window.setInterval(updateMarketState, 30 * 1000);
 

@@ -50,6 +50,6 @@ const backup = createSessionRead(async () => {
     }
   }
   const saved = (brokers.value?.docs ?? []).map(d => brokerBook(d.id, d.data(), types));
-  return mergeBooks([...saved, ...closes, market.value]);
+  return mergeBooks([...saved, ...closes, market.value, ...closes.map(closes => ({ closes }))]);
 }, 60_000);
 export const readQuoteBackup = backup.read;
